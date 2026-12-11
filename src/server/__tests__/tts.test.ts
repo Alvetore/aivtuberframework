@@ -148,6 +148,34 @@ describe('TTS cancellation and disabled queue', () => {
     t.queue.enqueue('disabled');expect(t.spoken()).toHaveLength(1);
   });
 
+  it.each([undefined, 'playback failed'])('drains a reply queued during preview even on preview error (%s)', async error => {
+    vi.useFakeTimers();
+    const t = setup();
+    const done = t.queue.preview('preview').catch(e => e.message);
+    t.queue.enqueue('reply', 'reply-id');
+    expect(t.spoken()).toHaveLength(1);
+    t.queue.notifyDone('preview', t.spoken()[0].id, error);
+    await done;
+    expect(t.spoken().map(s => s.text)).toEqual(['preview', 'reply']);
+    t.queue.notifyDone('reply', t.spoken()[1].id);
+    await flush();
+    expect(t.queue.snapshot).toMatchObject({ state: 'idle', pending: 0 });
+  });
+
+  it.each([
+    ['https://API.openai.com:443/speech', '', 'Bearer fixture-llm'],
+    ['https://audio.invalid/speech', '', undefined],
+    ['http://api.openai.com/speech', '', undefined],
+    ['https://audio.invalid/speech', 'fixture-voice', 'Bearer fixture-voice'],
+  ])('only shares the model key with a matching voice origin (%s)', async (endpoint, voiceKey, expected) => {
+    const request = vi.fn(async () => new Response(null, { status: 401 }));
+    vi.stubGlobal('fetch', request);
+    const t = setup({ ttsEngine: 'openai', llmApiKey: 'fixture-llm', openaiTtsEndpoint: endpoint, openaiTtsApiKey: voiceKey });
+    await expect(t.queue.preview('hello')).rejects.toThrow('401');
+    const [, options] = vi.mocked(fetch).mock.calls[0];
+    expect(new Headers(options?.headers).get('authorization')).toBe(expected ?? null);
+  });
+
   it('cancels a stuck preview immediately and ignores synthesis that resolves after cancel',async()=>{
     vi.useFakeTimers();const body=deferred<ArrayBuffer>();
     vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,headers:new Headers(),arrayBuffer:()=>body.promise})));

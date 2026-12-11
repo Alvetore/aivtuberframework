@@ -125,15 +125,48 @@ describe('AppDatabase', () => {
     expect(summary().operationCount).toBe(2);
     expect(summary().totalTokens).toBe(30);
 
-    // An operation without a numeric total invalidates the whole sum.
+    db.saveOperation({ ...op('skip'), outcome: 'skipped', reason: 'cooldown' });
+    expect(summary()).toMatchObject({operationCount: 3, totalTokens: 30});
+    // Unknown usage for an actual request invalidates the whole sum.
     db.saveOperation(op('op-3', { promptTokens: 1, completionTokens: 1, totalTokens: null }));
-    expect(summary().operationCount).toBe(3);
+    expect(summary().operationCount).toBe(4);
     expect(summary().totalTokens).toBeNull();
 
     const emptySession = db.startSession();
     const empty = db.sessions().items.find(s => s.id === emptySession)!;
     expect(empty.operationCount).toBe(0);
     expect(empty.totalTokens).toBeNull();
+    db.saveOperation({ ...op('only-skip'), sessionId: emptySession, outcome: 'skipped' });
+    expect(db.sessionDetail(emptySession).session.totalTokens).toBe(0);
+  });
+
+  it('links operations by message on both sides of page breaks and for idle replies', () => {
+    const profileId = db.activeProfileId();
+    const sessionId = db.startSession(profileId);
+    const meta = { profileId, sessionId, source: 'twitch' as const };
+    const op = { ...meta, author: 'A', prompt: 'hello', createdAt: new Date().toISOString(), stage: 'finished' as const };
+    db.recordChat({ id: 'input', username: 'A', twitchId: 'v', timestamp: op.createdAt, message: 'hello', badges: [] });
+    db.tagMessage('input', meta);
+    const replyId = db.recordBotResponse('reply');
+    db.tagMessage(replyId, { ...meta, replyToId: 'input', operationId: 'answer' });
+    db.saveOperation({ ...op, id: 'answer', messageId: 'input', replyId, outcome: 'completed' });
+    const idleId = db.recordBotResponse('unsolicited');
+    db.tagMessage(idleId, { ...meta, operationId: 'idle' });
+    db.saveOperation({ ...op, id: 'idle', trigger: 'idle', replyId: idleId, outcome: 'completed' });
+    expect(db.sessionDetail(sessionId, 0, 1).operations.map(o => o.id)).toEqual(['idle']);
+    for (const offset of [1, 2]) expect(db.sessionDetail(sessionId, offset, 1).operations.map(o => o.id)).toEqual(['answer']);
+    expect(db.sessionDetail(sessionId, 0, 3).operations).toHaveLength(2);
+    expect(db.sessionDetail(sessionId, 3, 1).operations).toEqual([]);
+  });
+
+  it('rolls back global settings and profile fields when writing the model binding fails', () => {
+    const before = db.getSettings();
+    const profiles = db.listProfiles();
+    db.raw().exec(`CREATE TRIGGER broken_binding BEFORE INSERT ON workspace_state
+      WHEN NEW.key LIKE 'model:%' BEGIN SELECT raise(ABORT, 'fixture failure'); END`);
+    expect(() => db.saveSettings({ characterName: 'Failed', llmModel: 'changed', live2dModelPath: 'failed.model3.json' })).toThrow('fixture failure');
+    expect(db.getSettings()).toEqual(before);
+    expect(db.listProfiles()).toEqual(profiles);
   });
 
   it('marks a missing session as not found', () => {

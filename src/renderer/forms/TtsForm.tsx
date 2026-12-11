@@ -90,7 +90,7 @@ export function TtsForm({initial,onSave,saving,notice,runtimeState='stopped'}:Pr
       <Field form={form} name="openaiTtsModel" label={c('Модель синтеза','Speech model')} placeholder="tts-1"/>
       <Field form={form} name="openaiTtsVoice" label={c('Голос','Voice')} placeholder="nova"/>
       <KeyField form={form} name="openaiTtsApiKey" label={c('Ключ OpenAI Audio','OpenAI Audio key')} saved={Boolean(initial.openaiTtsApiKey)}/>
-      <p className="media-hint">{c('Без отдельного ключа используется сохранённый ключ подключения LLM.','Without a separate key, the saved LLM connection key is used.')}</p>
+      <p className="media-hint">{c('Ключ LLM используется только при совпадении протокола, хоста и порта. Для другого сервера укажите отдельный ключ.','The LLM key is shared only when protocol, host and port match. Enter a separate key for a different server.')}</p>
       <details><summary>{c('Адрес API','API address')}</summary><Field form={form} name="openaiTtsEndpoint" label={c('URL синтеза речи','Speech synthesis URL')}/></details>
     </>}
     {engine==='elevenlabs'&&<>

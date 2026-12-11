@@ -72,6 +72,44 @@ describe('twitch IRC parser', () => {
 });
 
 describe('Twitch authenticated channel readiness',()=>{
+  const changed = { ...defaultSettings, twitchUsername: 'bot', twitchChannel: 'other', twitchOauthToken: 'replacement' };
+  it('supersedes an unconfirmed channel and ignores a late JOIN from the old socket', () => {
+    vi.useFakeTimers();
+    const t = connectedFixture();
+    t.connector.updateSettings(changed);
+    t.connector.connect(changed);
+    expect(socketState.instances).toHaveLength(2);
+    t.message(':bot!bot@bot.tmi.twitch.tv JOIN #streamer');
+    expect(t.connector.isConnected).toBe(false);
+    const next = socketState.instances.at(-1);
+    next.readyState = 1;
+    next.emit('open');
+    expect(next.sent).toContain('JOIN #other');
+    expect(next.sent).toContain('PASS oauth:replacement');
+    next.emit('message', Buffer.from(':bot!bot@bot.tmi.twitch.tv JOIN #other'));
+    expect(t.connector.isConnected).toBe(true);
+    t.connector.updateSettings({ ...changed, llmModel: 'irrelevant' });
+    expect(socketState.instances).toHaveLength(2);
+    t.connector.disconnect();
+  });
+  it('replaces backoff credentials and never reconnects after token deletion or manual disconnect', () => {
+    vi.useFakeTimers();
+    const t = connectedFixture();
+    t.socket.close();
+    t.connector.updateSettings(changed);
+    vi.advanceTimersByTime(1100);
+    expect(socketState.instances).toHaveLength(2);
+    const next = socketState.instances.at(-1);
+    next.close();
+    t.connector.updateSettings({ ...changed, twitchOauthToken: '' });
+    vi.advanceTimersByTime(30_000);
+    expect(socketState.instances).toHaveLength(2);
+    t.connector.connect(changed);
+    t.connector.disconnect();
+    t.connector.updateSettings({ ...changed, twitchChannel: 'third' });
+    expect(socketState.instances).toHaveLength(3);
+  });
+
   it('does not announce readiness at socket open, another user join, or another channel',()=>{
     vi.useFakeTimers();const t=connectedFixture();
     expect(t.connector.isConnected).toBe(false);expect(t.connected).not.toHaveBeenCalled();

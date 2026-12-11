@@ -2,6 +2,7 @@ import type { EventBus } from './event-bus.js';
 import type { Settings } from '../shared/types.js';
 import type { Operation, QueueSnapshot } from '../shared/product.js';
 import { redactSecrets } from './redact.js';
+import { serviceOrigin } from '../shared/secrets.js';
 
 export type TtsEngine = 'webspeech' | 'silero' | 'openai' | 'elevenlabs';
 export type PublishFn = (type: string, payload: unknown) => void;
@@ -34,7 +35,8 @@ export function resolveTtsProvider(ctx: TtsContext): TtsProvider {
   }
   if (engine === 'openai') {
     const endpoint = (settings as Settings & { openaiTtsEndpoint?: string }).openaiTtsEndpoint || 'https://api.openai.com/v1/audio/speech';
-    const apiKey = (settings as Settings & { openaiTtsApiKey?: string }).openaiTtsApiKey || settings.llmApiKey || '';
+    const target = serviceOrigin(endpoint);
+    const apiKey = settings.openaiTtsApiKey || (target && target === serviceOrigin(settings.llmEndpoint) ? settings.llmApiKey : '');
     const model = (settings as Settings & { openaiTtsModel?: string }).openaiTtsModel || 'tts-1';
     const voice = (settings as Settings & { openaiTtsVoice?: string }).openaiTtsVoice || 'nova';
     return new OpenAiTtsProvider(ctx, endpoint, apiKey, model, voice);
@@ -335,7 +337,12 @@ export class TtsQueue {
     this.changed();
     try { await Promise.race([provider.speak(text), cancelled]); }
     finally {
-      if (this.activeRun === run) { this.activeRun = null; this.provider = resolveTtsProvider(this.ctx); this.changed(); }
+      if (this.activeRun === run) {
+        this.activeRun = null;
+        this.provider = resolveTtsProvider(this.ctx);
+        this.changed();
+        void this.drain();
+      }
     }
   }
   private async drain() {

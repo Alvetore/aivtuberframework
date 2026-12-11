@@ -90,10 +90,8 @@ export class AppDatabase {
     })();
     // An interrupted process cannot leave a running session or pending operation.
     this.db.prepare('UPDATE sessions SET end_time=? WHERE legacy=0 AND end_time IS NULL').run(new Date().toISOString());
-    const pending = this.db.prepare('SELECT data FROM operations').all() as {data:string}[];
-    for (const row of pending) {
-      const op = JSON.parse(row.data) as Operation;
-      if (op.outcome === 'pending') this.saveOperation({...op,stage:'finished',outcome:'cancelled',reason:'server_restarted',finishedAt:new Date().toISOString()});
+    for (const op of this.pendingOperations()) {
+      this.saveOperation({...op,stage:'finished',outcome:'cancelled',reason:'server_restarted',finishedAt:new Date().toISOString()});
     }
   }
   listProfiles(): Profile[] {
@@ -169,17 +167,28 @@ export class AppDatabase {
   }
   private sessionSummary(r:any):SessionSummary {
     // Aggregate in SQL instead of loading and parsing every operation row.
-    const stats=this.db.prepare(`SELECT count(*) AS opCount,
-      count(json_extract(data,'$.usage.totalTokens')) AS withTokens,
-      sum(json_extract(data,'$.usage.totalTokens')) AS totalTokens
-      FROM operations WHERE session_id=?`).get(r.id) as {opCount:number;withTokens:number;totalTokens:number|null};
-    // totalTokens is only trustworthy when every operation reported a number.
-    return {id:r.id,profileId:r.profile_id??null,profileName:r.profile_name??null,startTime:r.start_time,endTime:r.end_time,messageCount:r.message_count,legacy:Boolean(r.legacy),operationCount:stats.opCount,totalTokens:stats.opCount>0&&stats.withTokens===stats.opCount?stats.totalTokens:null};
+    // Skipped decisions never call the provider. Unknown usage for a real
+    // attempt still makes the total unknown, including cancelled attempts.
+    const stats = this.db.prepare(`SELECT count(*) AS opCount,
+      CASE WHEN count(*) = count(tokens) THEN sum(tokens) END AS totalTokens
+      FROM (SELECT CASE WHEN json_extract(data,'$.outcome')='skipped' THEN 0
+                        ELSE json_extract(data,'$.usage.totalTokens') END AS tokens
+            FROM operations WHERE session_id=?)`).get(r.id) as {opCount:number;totalTokens:number|null};
+    return {id:r.id,profileId:r.profile_id??null,profileName:r.profile_name??null,startTime:r.start_time,endTime:r.end_time,messageCount:r.message_count,legacy:Boolean(r.legacy),operationCount:stats.opCount,totalTokens:stats.totalTokens};
   }
   sessionDetail(id:number,offset=0,limit=200):SessionDetail {
     const row=this.db.prepare('SELECT s.*,p.name AS profile_name FROM sessions s LEFT JOIN profiles p ON p.id=s.profile_id WHERE s.id=?').get(id);
     if(!row) throw Object.assign(new Error('Сессия не найдена.'),{statusCode:404});
-    return {session:this.sessionSummary(row),messages:this.feed(limit,id,offset),operations:(this.db.prepare('SELECT data FROM operations WHERE session_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?').all(id,limit,offset) as {data:string}[]).map(r=>JSON.parse(r.data))};
+    const messages = this.feed(limit, id, offset);
+    // A reply and its input can fall on different pages. Match either side
+    // and include unsolicited replies, which have no input message.
+    const messageIds = messages.map(message => message.id);
+    const operationIds = messages.flatMap(message => message.operationId ? [message.operationId] : []);
+    const rows = this.db.prepare(`SELECT data FROM operations WHERE session_id=? AND (
+      id IN (SELECT value FROM json_each(?)) OR
+      json_extract(data,'$.messageId') IN (SELECT value FROM json_each(?))
+    ) ORDER BY created_at DESC, rowid DESC`).all(id, JSON.stringify(operationIds), JSON.stringify(messageIds)) as {data:string}[];
+    return { session: this.sessionSummary(row), messages, operations: rows.map(r => JSON.parse(r.data)) };
   }
   private migrate() {
     this.db.exec(`
@@ -227,16 +236,18 @@ export class AppDatabase {
   saveSettings(change: Partial<Settings>): Settings {
     if (secretKeys.some(key => Object.hasOwn(change, key))) throw new Error('Secrets cannot be saved as settings.');
     const insert = this.db.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
-    const tx = this.db.transaction((entries: [string, unknown][]) => {
-      for (const [key, value] of entries) insert.run(key, JSON.stringify(value));
-    });
-    tx(Object.entries(change));
-    const active=this.db.prepare('SELECT value FROM workspace_state WHERE key=?').get('active_profile') as {value:string}|undefined;
-    if(active) {
-      this.db.prepare('UPDATE profiles SET settings=? WHERE id=?').run(JSON.stringify(pickProfileSettings(this.getSettings())),active.value);
-      if(Object.hasOwn(change,'live2dModelPath')) this.db.prepare('INSERT OR REPLACE INTO workspace_state VALUES (?,?)').run(`model:${active.value}`,change.live2dModelPath??'');
-    }
-    return this.getSettings();
+    return this.db.transaction(() => {
+      for (const [key, value] of Object.entries(change)) insert.run(key, JSON.stringify(value));
+      const active = this.activeProfileId();
+      const saved = this.getSettings();
+      const updated = this.db.prepare('UPDATE profiles SET settings=? WHERE id=?')
+        .run(JSON.stringify(pickProfileSettings(saved)), active);
+      if (!updated.changes) throw new Error('Активный профиль не найден.');
+      if (Object.hasOwn(change, 'live2dModelPath')) {
+        this.db.prepare('INSERT OR REPLACE INTO workspace_state VALUES (?,?)').run(`model:${active}`, change.live2dModelPath ?? '');
+      }
+      return saved;
+    })();
   }
   async migrateSecrets(persist: (values: Partial<SecretValues>) => Promise<void>): Promise<void> {
     const legacy: Partial<SecretValues> = {};
@@ -308,8 +319,18 @@ export class AppDatabase {
       isBotResponse: Boolean(r.isBotResponse),
     })).reverse();
   }
-  viewer(twitchId: string) {
-    return this.db.prepare('SELECT username,first_seen,last_seen,message_count FROM viewers WHERE twitch_id=?').get(twitchId);
+  viewer(twitchId: string, profileId = this.activeProfileId()) {
+    // The global viewer row owns the Twitch identity only. Derive familiarity
+    // and display name from this character's retained chat, including legacy rows.
+    return this.db.prepare(`SELECT m.username, count(*) OVER () AS message_count,
+      min(m.timestamp) OVER () AS first_seen, max(m.timestamp) OVER () AS last_seen
+      FROM viewers v JOIN messages m ON m.viewer_id=v.id
+      LEFT JOIN message_context c ON c.message_id=m.id
+      WHERE v.twitch_id=? AND m.is_bot_response=0 AND (
+        (c.profile_id=? AND c.source='twitch') OR
+        (c.message_id IS NULL AND (SELECT legacy_context FROM profiles WHERE id=?)=1)
+      )
+      ORDER BY m.timestamp DESC, m.rowid DESC LIMIT 1`).get(twitchId, profileId, profileId);
   }
   startSession(profileId?:string): number {
     const r = this.db.prepare('INSERT INTO sessions (start_time,profile_id,legacy) VALUES (?,?,?)').run(new Date().toISOString(),profileId??null,profileId?0:1);

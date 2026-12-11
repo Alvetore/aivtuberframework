@@ -47,10 +47,15 @@ export class VTubeStudioProvider implements AvatarProvider {
     this.socket = undefined;
     this.connected = false;
     this.authenticated = false;
-    if (socket) {
-      socket.removeAllListeners();
-      try { socket.close(); } catch { /* ignore */ }
-    }
+    this.rejectPending();
+    // ws emits an asynchronous error when closing a CONNECTING socket.
+    // Leave its error listener attached, even after relinquishing ownership.
+    socket?.close();
+  }
+
+  private rejectPending() {
+    for (const complete of this.pendingRequests.values()) complete(undefined);
+    this.pendingRequests.clear();
   }
 
   async connect(): Promise<void> {
@@ -83,7 +88,7 @@ export class VTubeStudioProvider implements AvatarProvider {
 
       const socket = this.socket;
       const openTimeout = setTimeout(() => {
-        if (epoch !== this.connectionEpoch) { resolve(); return; }
+        if (epoch !== this.connectionEpoch || this.socket !== socket) { resolve(); return; }
         if (!this.connected) {
           // Do not call disconnect() here: it marks the close as intentional
           // and would permanently suppress reconnection after a silent timeout.
@@ -99,16 +104,16 @@ export class VTubeStudioProvider implements AvatarProvider {
       }, 4000);
 
       this.socket.on('open', () => {
-        if (epoch !== this.connectionEpoch) { resolve(); return; }
+        if (epoch !== this.connectionEpoch || this.socket !== socket) { resolve(); return; }
         clearTimeout(openTimeout);
         this.connected = true;
         this.bus.emit('LOG', { level: 'info', source: 'Avatar.VTS', message: 'WebSocket соединен с VTube Studio. Проверка авторизации...' });
-        this.handshake(epoch)
+        this.handshake(epoch, socket)
           .then(resolve)
           .catch((err) => {
-            if (epoch !== this.connectionEpoch) { resolve(); return; }
+            if (epoch !== this.connectionEpoch || this.socket !== socket) { resolve(); return; }
             this.bus.emit('LOG', { level: 'error', source: 'Avatar.VTS', message: `Ошибка авторизации VTS: ${String(err)}` });
-            if (this.socket === socket) this.closeSocket();
+            this.closeSocket();
             // Transient handshake failures (API disabled, protocol timeouts) keep
             // retrying; token-stage failures stay manual so VTS does not show the
             // Allow dialog again every few seconds.
@@ -118,6 +123,7 @@ export class VTubeStudioProvider implements AvatarProvider {
       });
 
       this.socket.on('message', (raw) => {
+        if (this.socket !== socket) return;
         try {
           const msg = JSON.parse(raw.toString());
           this.onMessage(msg);
@@ -127,12 +133,16 @@ export class VTubeStudioProvider implements AvatarProvider {
       });
 
       this.socket.on('close', () => {
-        if (epoch !== this.connectionEpoch || this.socket !== socket) return;
         clearTimeout(openTimeout);
+        // A refused connection closes before open. Always release its
+        // connect() promise so the next retry can create a fresh socket.
+        resolve();
+        if (epoch !== this.connectionEpoch || this.socket !== socket) return;
         const wasConn = this.connected;
         this.socket = undefined;
         this.connected = false;
         this.authenticated = false;
+        this.rejectPending();
         if (wasConn) {
           this.bus.emit('AVATAR_DISCONNECTED', undefined);
           this.bus.emit('LOG', { level: 'info', source: 'Avatar.VTS', message: 'Соединение с VTube Studio разорвано.' });
@@ -143,6 +153,7 @@ export class VTubeStudioProvider implements AvatarProvider {
       });
 
       this.socket.on('error', (err) => {
+        if (this.socket !== socket) return;
         this.bus.emit('LOG', { level: 'error', source: 'Avatar.VTS', message: `VTS ошибка: ${err.message}` });
       });
     });
@@ -179,7 +190,9 @@ export class VTubeStudioProvider implements AvatarProvider {
 
       this.pendingRequests.set(requestID, (resp) => {
         clearTimeout(timer);
-        if (resp.messageType === 'APIError') {
+        if (!resp) {
+          reject(new Error('Соединение VTS закрыто.'));
+        } else if (resp.messageType === 'APIError') {
           reject(new Error(`VTS API Error [${resp.data?.errorID}]: ${resp.data?.message}`));
         } else {
           resolve(resp.data);
@@ -204,8 +217,8 @@ export class VTubeStudioProvider implements AvatarProvider {
     }
   }
 
-  private async handshake(epoch: number): Promise<void> {
-    const superseded = () => epoch !== this.connectionEpoch;
+  private async handshake(epoch: number, socket: WebSocket): Promise<void> {
+    const superseded = () => epoch !== this.connectionEpoch || this.socket !== socket;
     const state = await this.request('APIStateRequest');
     if (superseded()) throw new Error('Соединение VTS заменено.');
     if (!state?.active) {

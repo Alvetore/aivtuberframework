@@ -41,12 +41,47 @@ afterEach(() => {
 });
 
 describe('VTube Studio connection lifecycle', () => {
+  it('settles a refused connection and opens a new socket after the retry delay', async () => {
+    vi.useFakeTimers();
+    const provider = new VTubeStudioProvider('ws://127.0.0.1:8001', new EventBus());
+    const pending = provider.connect();
+    const refused = socketState.instances[0];
+    refused.emit('error', new Error('ECONNREFUSED'));
+    refused.close();
+    await pending;
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(socketState.instances).toHaveLength(2);
+    refused.emit('open');
+    expect(refused.sent).toEqual([]);
+    provider.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('releases pending handshake requests on close and ignores late replies', async () => {
+    vi.useFakeTimers();
+    const provider = new VTubeStudioProvider('ws://127.0.0.1:8001', new EventBus());
+    const pending = provider.connect();
+    const closed = socketState.instances[0];
+    closed.readyState = 1;
+    closed.emit('open');
+    closed.close();
+    await pending;
+    closed.emit('message', Buffer.from(JSON.stringify({ requestID: closed.sent[0].requestID, data: { active: true } })));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(socketState.instances).toHaveLength(2);
+    expect(closed.sent).toHaveLength(1);
+    provider.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('reconnects after a silent connection timeout', async () => {
     vi.useFakeTimers();
     const provider = new VTubeStudioProvider('ws://127.0.0.1:8001', new EventBus());
     const pending = provider.connect();
     await vi.advanceTimersByTimeAsync(4000);
     await pending;
+    // Real ws emits this asynchronously when close() aborts the HTTP upgrade.
+    socketState.instances[0].emit('error', new Error('WebSocket was closed before the connection was established'));
     expect(socketState.instances).toHaveLength(1);
 
     await vi.advanceTimersByTimeAsync(6000);

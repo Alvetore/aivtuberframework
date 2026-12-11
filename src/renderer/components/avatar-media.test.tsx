@@ -18,9 +18,16 @@ describe('avatar media surfaces',()=>{
     expect(html).toContain('data-clean="true"');expect(html).toContain('data-x="12"');expect(html).toContain('data-y="-8"');expect(html).not.toContain('<button');
   });
   it('renders the retained SVG fallback with unique gradient identifiers',()=>{
-    const html=renderToStaticMarkup(<><AvatarPreview settings={defaultSettings}/><AvatarPreview settings={defaultSettings}/></>);
+    const settings = { ...defaultSettings, avatarMode: 'internal' as const };
+    const html=renderToStaticMarkup(<><AvatarPreview settings={settings}/><AvatarPreview settings={settings}/></>);
     const ids=[...html.matchAll(/id="([^"]*hairGrad)"/g)].map(match=>match[1]);
     expect(ids).toHaveLength(2);expect(new Set(ids).size).toBe(2);expect(html).not.toContain('<audio');
+  });
+  it.each(['disabled', 'vtube-studio'] as const)('does not render a retained model or SVG in %s mode', avatarMode => {
+    for (const live2dModelPath of ['', 'C:/avatar.model3.json']) {
+      const html = renderToStaticMarkup(<AvatarPreview settings={{ ...defaultSettings, avatarMode, live2dModelPath }} />);
+      expect(html).toBe('');
+    }
   });
   it('renders media settings in English when the saved UI language is English',()=>{
     vi.stubGlobal('localStorage',{getItem:()=> 'en'});

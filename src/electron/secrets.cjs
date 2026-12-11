@@ -3,11 +3,13 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { app, safeStorage } = require('electron');
 const keys = ['twitchOauthToken', 'llmApiKey', 'openaiTtsApiKey', 'elevenlabsApiKey', 'vtsAuthToken'];
+const originKeys = ['llmApiKeyOrigin', 'openaiTtsApiKeyOrigin'];
+const fields = [...keys, ...originKeys];
 const file = path.join(app.getPath('userData'), 'secrets.bin');
 
 function validate(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid secret storage.');
-  for (const key of keys) if (Object.hasOwn(data, key) && typeof data[key] !== 'string') throw new Error('Invalid secret value.');
+  for (const key of fields) if (Object.hasOwn(data, key) && typeof data[key] !== 'string') throw new Error('Invalid secret value.');
   return data;
 }
 function read() {
@@ -33,12 +35,12 @@ function write(data) {
 }
 function all() {
   const data = read();
-  return Object.fromEntries(keys.map(key => [key, data[key] ?? '']));
+  return Object.fromEntries(fields.filter(key => keys.includes(key) || Object.hasOwn(data, key)).map(key => [key, data[key] ?? '']));
 }
 function update(changes, onlyMissing = false) {
   const data = read();
   for (const [key, value] of Object.entries(changes)) {
-    if (!keys.includes(key) || typeof value !== 'string') throw new Error('Invalid secret update.');
+    if (!fields.includes(key) || typeof value !== 'string') throw new Error('Invalid secret update.');
     // An empty stored value is a tombstone: never resurrect it from legacy DB/env.
     if (!onlyMissing || !Object.hasOwn(data, key)) data[key] = value;
   }
@@ -50,4 +52,4 @@ function initialize(environment) {
   if (fs.existsSync(file) || Object.keys(changes).length) update(changes, true);
   return all();
 }
-module.exports = { all, update, initialize, file };
+module.exports = { all, update, initialize, file, fields };

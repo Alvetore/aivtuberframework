@@ -57,6 +57,7 @@ const llm = new OpenAICompatibleProvider();
 const secrets = new Secrets(persistInElectron);
 await db.migrateSecrets(values => secrets.update(values, true));
 let settings = db.getSettings();
+await secrets.bindLegacyKeys(settings, Boolean(process.send));
 const twitch = new TwitchConnector(bus);
 const logs: LogEntry[] = [];
 const clients = new Set<{ send(data: string): void; readyState: number; on: (event: string, handler: (data: unknown) => void) => void }>();
@@ -191,20 +192,22 @@ app.post('/api/avatar/lipsync-test',async()=>{
 });
 app.get('/api/sessions', request=>{const q=z.object({offset:z.coerce.number().int().min(0).default(0),limit:z.coerce.number().int().min(1).max(100).default(20)}).parse(request.query);return db.sessions(q.offset,q.limit);});
 app.get('/api/sessions/:id',request=>{const id=z.coerce.number().int().positive().parse((request.params as {id:string}).id);const q=z.object({offset:z.coerce.number().int().min(0).default(0),limit:z.coerce.number().int().min(1).max(200).default(200)}).parse(request.query);return db.sessionDetail(id,q.offset,q.limit);});
-function applySettings(next:Settings, options:{twitchCredentialsChanged?:boolean}={}){
-  const previous=settings;settings=next;tts.cancel();tts.rebuild();
-  if(previous.avatarMode!==next.avatarMode||previous.vtubeStudioUrl!==next.vtubeStudioUrl){
-    avatarProvider.disconnect();avatarProvider=next.avatarMode==='vtube-studio'?new VTubeStudioProvider(next.vtubeStudioUrl,bus,vtsStorage):new DisabledAvatarProvider();
-    if(next.avatarMode==='vtube-studio') void avatarProvider.connect();
+function applySettings(next: Settings) {
+  const previous = settings;
+  settings = next;
+  tts.rebuild();
+  if (previous.avatarMode !== next.avatarMode || previous.vtubeStudioUrl !== next.vtubeStudioUrl) {
+    avatarProvider.disconnect();
+    avatarProvider = next.avatarMode === 'vtube-studio'
+      ? new VTubeStudioProvider(next.vtubeStudioUrl, bus, vtsStorage)
+      : new DisabledAvatarProvider();
+    if (next.avatarMode === 'vtube-studio') void avatarProvider.connect();
   }
-  const twitchIdentityChanged=previous.twitchUsername!==next.twitchUsername||previous.twitchChannel!==next.twitchChannel;
-  if((twitchIdentityChanged||options.twitchCredentialsChanged)&&twitch.isConnected){
-    twitch.disconnect();
-    const effective=effectiveSettings();
-    if(effective.twitchUsername&&effective.twitchChannel&&effective.twitchOauthToken) twitch.connect(effective);
-  }
-  if(previous.live2dModelPath!==next.live2dModelPath||previous.avatarMode!==next.avatarMode) internalAvatar='loading';
-  engine.profileSelected();publish('settings',maskedSettings());publish('status',status());
+  twitch.updateSettings(effectiveSettings());
+  if (previous.live2dModelPath !== next.live2dModelPath || previous.avatarMode !== next.avatarMode) internalAvatar = 'loading';
+  engine.profileSelected();
+  publish('settings', maskedSettings());
+  publish('status', status());
 }
 registerProfileRoutes(app,db,{getRuntime:()=>engine.state,beforeSelect:()=>engine.beforeProfileSelect(),applySettings,publish:(type,payload)=>{publish(type,payload);scheduleWorkspace();},getPublicSettings:maskedSettings});
 app.put(
@@ -215,39 +218,21 @@ app.put(
     if(engine.state.state==='running') throw Object.assign(new Error('Поставьте эфир на паузу перед изменением настроек.'),{statusCode:409});
     settingsMutation=true;
     try {
-    const incoming = { ...request.body } as Partial<Settings> & Partial<SecretValues>;
-    const previousEffective = effectiveSettings();
-    const previousSecrets = Object.fromEntries(secretKeys.map(key => [key, previousEffective[key]])) as SecretValues;
-    engine.command('interrupt');
-    const changes: Partial<SecretValues> = {};
-    for (const key of secretKeys) {
-      const value = incoming[key];
-      if (value !== undefined && value !== '***') changes[key] = value;
-      delete incoming[key];
+      const previous = effectiveSettings();
+      engine.command('interrupt');
+      const saved = await secrets.saveForSettings(settings, request.body, incoming => db.saveSettings(incoming));
+      const next = secrets.effective(saved);
+      if (previous.llmEndpoint !== next.llmEndpoint || previous.llmApiKey !== next.llmApiKey || previous.llmModel !== next.llmModel) {
+        connectionRevision++;
+        llmCheck = { state: next.llmApiKey ? 'configured' : 'unconfigured' };
+        publishChecks();
+      }
+      applySettings(saved);
+      bus.emit('LOG', { level: 'info', source: 'Settings', message: 'Настройки сохранены.' });
+      return maskedSettings();
+    } finally {
+      settingsMutation = false;
     }
-    await secrets.update(changes);
-    let saved: Settings;
-    try {
-      saved = db.saveSettings(incoming);
-    } catch (error) {
-      // The vault was already updated; restore it if the settings transaction fails.
-      if (Object.keys(changes).length) await secrets.update(previousSecrets).catch(() => {});
-      throw error;
-    }
-    const nextEffective = secrets.effective({ ...settings, ...incoming });
-    if (previousEffective.llmEndpoint !== nextEffective.llmEndpoint
-      || previousEffective.llmApiKey !== nextEffective.llmApiKey
-      || previousEffective.llmModel !== nextEffective.llmModel) {
-      connectionRevision++;
-      llmCheck = { state: nextEffective.llmApiKey ? 'configured' : 'unconfigured' };
-      publishChecks();
-    }
-    applySettings(saved, { twitchCredentialsChanged: Object.hasOwn(changes, 'twitchOauthToken') });
-    bus.emit('LOG', { level: 'info', source: 'Settings', message: 'Настройки сохранены.' });
-    publish('settings', maskedSettings());
-    publish('status', status());
-    return maskedSettings();
-    }finally{settingsMutation=false;}
   },
 );
 app.post('/api/avatar/connect', async () => {

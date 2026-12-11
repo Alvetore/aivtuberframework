@@ -15,7 +15,7 @@ const secrets = require('./secrets.cjs');
 const { randomBytes } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const sessionToken = randomBytes(32).toString('hex');
-const secretKeys = new Set(['twitchOauthToken', 'llmApiKey', 'openaiTtsApiKey', 'elevenlabsApiKey', 'vtsAuthToken']);
+const secretKeys = new Set(secrets.fields);
 let serverUrl = '';
 let quitting = false;
 let restarting = false;
@@ -44,6 +44,8 @@ async function startServer() {
     ...process.env, TWITCH_OAUTH_TOKEN: values.twitchOauthToken, LLM_API_KEY: values.llmApiKey,
     OPENAI_TTS_API_KEY: values.openaiTtsApiKey, ELEVENLABS_API_KEY: values.elevenlabsApiKey,
     VTS_AUTH_TOKEN: values.vtsAuthToken,
+    LLM_API_KEY_ORIGIN: values.llmApiKeyOrigin ?? '',
+    OPENAI_TTS_API_KEY_ORIGIN: values.openaiTtsApiKeyOrigin ?? '',
     ELECTRON_USER_DATA: development ? path.join(__dirname, '..', '..', 'data') : app.getPath('userData'), APP_SESSION_TOKEN: sessionToken,
     PORT: development ? '3001' : '0', RENDERER_ROOT: development ? '' : rendererRoot,
     VITE_DEV_ORIGIN: development ? new URL(process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173').origin : '',
@@ -340,53 +342,8 @@ function registerIpc() {
         if (fs.statSync(selectedPath).size > 1024 * 1024 * 1024) {
           return { ok: false, error: 'Архив больше 1 ГБ. Распакуйте модель вручную и выберите файл модели.' };
         }
-        const AdmZip = require('adm-zip');
-        const zip = new AdmZip(selectedPath);
-        const baseName = path.basename(selectedPath, path.extname(selectedPath)).replace(/[^a-zA-Z0-9_\-\u0400-\u04FF]/g, '_');
-        const modelsDir = path.join(app.getPath('userData'), 'models', baseName);
-        // Re-importing the same archive name must not mix files from two versions.
-        try {
-          fs.rmSync(modelsDir, { recursive: true, force: true });
-        } catch (err) {
-          return { ok: false, error: `Каталог модели занят; закройте окно аватара и повторите. (${err.message})` };
-        }
-        fs.mkdirSync(modelsDir, { recursive: true });
-
-        zip.extractAllTo(modelsDir, true);
-
-        // Recursive search for .model3.json or model.json
-        const findModelFile = (dir) => {
-          const entries = fs.readdirSync(dir, { withFileTypes: true });
-          for (const entry of entries) {
-            const fullPath = path.join(dir, entry.name);
-            if (entry.isDirectory()) {
-              const res = findModelFile(fullPath);
-              if (res) return res;
-            } else if (entry.isFile()) {
-              const lower = entry.name.toLowerCase();
-              if (lower.endsWith('.model3.json') || lower.endsWith('model.json')) {
-                return fullPath;
-              }
-            }
-          }
-          return null;
-        };
-
-        const modelFile = findModelFile(modelsDir);
-        if (modelFile) {
-          return {
-            ok: true,
-            modelPath: modelFile,
-            extracted: true,
-            folder: modelsDir,
-            modelName: path.basename(modelFile),
-          };
-        } else {
-          return {
-            ok: false,
-            error: 'В архиве не найден конфигурационный файл модели (*.model3.json или model.json).',
-          };
-        }
+        const { importModelArchive } = require('./model-archive.cjs');
+        return importModelArchive(selectedPath, path.join(app.getPath('userData'), 'models'));
       } catch (err) {
         return {
           ok: false,

@@ -34,34 +34,51 @@ export function parseTags(raw: string): Record<string, string> {
 export class TwitchConnector {
   private socket?: WebSocket;
   private connected = false;
-  private manualDisconnect = false;
   private reconnectAttempts = 0;
   private reconnectTimer?: NodeJS.Timeout;
   private pingTimer?: NodeJS.Timeout;
   private joinTimer?: NodeJS.Timeout;
-  private currentSettings?: Settings;
+  private currentSettings?: Pick<Settings, 'twitchUsername' | 'twitchChannel' | 'twitchOauthToken'>;
 
   constructor(private bus: EventBus) {}
 
   get isConnected() { return this.connected; }
 
+  /** Apply changes during JOIN and reconnect backoff as well as after JOIN. */
+  updateSettings(settings: Settings) {
+    if (!this.currentSettings || this.matches(settings)) return;
+    if (!settings.twitchUsername || !settings.twitchChannel || !settings.twitchOauthToken) this.disconnect();
+    else this.connect(settings);
+  }
+
+  private matches(settings: Settings) {
+    const current = this.currentSettings;
+    return current && current.twitchUsername === settings.twitchUsername &&
+      current.twitchChannel === settings.twitchChannel && current.twitchOauthToken === settings.twitchOauthToken;
+  }
+
   connect(settings: Settings) {
+    // Apply-and-connect may follow a settings update that already started JOIN.
+    if (this.socket && this.matches(settings)) return;
     this.disconnect();
-    this.currentSettings = settings;
-    this.manualDisconnect = false;
+    const { twitchUsername, twitchChannel, twitchOauthToken } = settings;
+    if (!twitchUsername || !twitchChannel || !twitchOauthToken) {
+      this.bus.emit('LOG', { level: 'error', source: 'Twitch', message: 'Заполните логин, канал и OAuth token Twitch.' });
+      return;
+    }
+    this.currentSettings = { twitchUsername, twitchChannel, twitchOauthToken };
     this.reconnectAttempts = 0;
     this.openSocket();
   }
 
   disconnect() {
-    this.manualDisconnect = true;
     this.stopKeepAlive();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;
-    if (this.socket) {
-      this.socket.close();
-      this.socket = undefined;
-    }
+    this.currentSettings = undefined;
+    const socket = this.socket;
+    this.socket = undefined;
+    socket?.close();
     this.setConnected(false);
   }
 
@@ -89,7 +106,7 @@ export class TwitchConnector {
   }
 
   private joined() {
-    if (this.manualDisconnect || this.connected) return;
+    if (!this.currentSettings || this.connected) return;
     if (this.joinTimer) { clearTimeout(this.joinTimer); this.joinTimer = undefined; }
     this.reconnectAttempts = 0;
     this.setConnected(true);
@@ -99,17 +116,8 @@ export class TwitchConnector {
   private openSocket() {
     const settings = this.currentSettings;
     if (!settings) return;
-    if (!settings.twitchUsername || !settings.twitchChannel || !settings.twitchOauthToken) {
-      this.bus.emit('LOG', { level: 'error', source: 'Twitch', message: 'Заполните логин, канал и OAuth token Twitch.' });
-      return;
-    }
     this.stopKeepAlive();
     this.setConnected(false);
-    if (this.socket) {
-      this.socket.removeAllListeners();
-      this.socket.close();
-      this.socket = undefined;
-    }
     try {
       this.socket = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
     } catch (e) {
@@ -119,7 +127,7 @@ export class TwitchConnector {
     }
     const socket = this.socket;
     socket.on('open', () => {
-      if (this.socket !== socket || this.manualDisconnect) return;
+      if (this.socket !== socket) return;
       this.startKeepAlive();
       socket.send('CAP REQ :twitch.tv/tags twitch.tv/commands twitch.tv/membership');
       socket.send(`PASS ${this.normalizeOauth(settings.twitchOauthToken)}`);
@@ -135,14 +143,11 @@ export class TwitchConnector {
     socket.on('message', (raw) => { if (this.socket === socket) this.parse(raw.toString()); });
     socket.on('close', () => {
       if (this.socket !== socket) return;
+      this.socket = undefined;
       this.stopKeepAlive();
       this.setConnected(false);
-      if (this.manualDisconnect) {
-        this.bus.emit('LOG', { level: 'info', source: 'Twitch', message: 'Отключено.' });
-      } else {
-        this.bus.emit('LOG', { level: 'error', source: 'Twitch', message: 'Соединение разорвано, переподключение…' });
-        this.scheduleReconnect();
-      }
+      this.bus.emit('LOG', { level: 'error', source: 'Twitch', message: 'Соединение разорвано, переподключение…' });
+      this.scheduleReconnect();
     });
     socket.on('error', (e) => {
       if (this.socket !== socket) return;
@@ -151,7 +156,7 @@ export class TwitchConnector {
   }
 
   private scheduleReconnect() {
-    if (this.manualDisconnect || this.reconnectTimer) return;
+    if (!this.currentSettings || this.reconnectTimer) return;
     const delay = Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * 2 ** this.reconnectAttempts);
     this.reconnectAttempts++;
     this.reconnectTimer = setTimeout(() => {
@@ -193,7 +198,7 @@ export class TwitchConnector {
         const banned = msgId.includes('ban') && noticeMatch[2].replace(/^#/, '').toLowerCase() === channel;
         const level = rejected || banned ? 'error' : 'info';
         this.bus.emit('LOG', { level, source: 'Twitch.Notice', message: `${msgId || 'notice'}: ${text}` });
-        if (rejected || banned) { this.disconnect(); }
+        if (rejected || banned) { this.disconnect(); return; }
         continue;
       }
       const match = item.match(/^(?:@([^ ]+) )?:([^!]+)![^ ]+ PRIVMSG #([^ ]+) :(.+)$/);

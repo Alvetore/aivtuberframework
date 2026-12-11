@@ -49,6 +49,15 @@ afterEach(() => {
 });
 
 describe('Electron protected vault', () => {
+  it('keeps the provider origin and key together across restarts and migration attempts', () => {
+    const v = vault();
+    const changes = { llmApiKey: 'new-key', llmApiKeyOrigin: 'https://model.invalid' };
+    v.api.update(changes);
+    v.api.update({ llmApiKeyOrigin: 'https://other.invalid' }, true);
+    expect(v.api.initialize({})).toMatchObject(changes);
+    expect(fs.readFileSync(v.file, 'utf8')).not.toContain('model.invalid');
+  });
+
   it('encrypts all four secrets, fsyncs and verifies a temporary file before atomic replacement', () => {
     const v = vault();
     const values = Object.fromEntries(keys.map(key => [key, `private-${key}`]));

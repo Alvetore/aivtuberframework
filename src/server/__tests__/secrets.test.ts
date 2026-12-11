@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Secrets } from '../secrets.js';
 import { AppDatabase } from '../database.js';
 import { secretEnvironment, secretKeys, type SecretValues } from '../../shared/secrets.js';
+import { defaultSettings } from '../../shared/types.js';
 
 const values: SecretValues = {
   twitchOauthToken: 'oauth:review-twitch-secret', llmApiKey: 'review-llm-secret',
@@ -12,6 +13,47 @@ const legacyKey = (key: typeof secretKeys[number]) => key === 'vtsAuthToken' ? '
 const environment = Object.fromEntries(secretKeys.map(key => [secretEnvironment[key], values[key]]));
 
 describe('active server secrets', () => {
+  it('binds pre-upgrade keys once and rejects implicit reuse on a different host, port or protocol', async () => {
+    let vault = { ...values };
+    const persist = vi.fn(async changes => (vault = { ...vault, ...changes }));
+    const secrets = new Secrets(persist, environment);
+    await secrets.bindLegacyKeys(defaultSettings);
+    expect(persist).toHaveBeenCalledWith({ llmApiKeyOrigin: 'https://api.openai.com', openaiTtsApiKeyOrigin: 'https://api.openai.com' }, true);
+    const save = vi.fn(patch => ({ ...defaultSettings, ...patch }));
+    for (const patch of [
+      { llmEndpoint: 'https://other.invalid/v1', llmApiKey: '***' },
+      { llmEndpoint: 'http://api.openai.com/v1' },
+      { openaiTtsEndpoint: 'https://api.openai.com:444/speech', openaiTtsApiKey: '***' },
+    ]) await expect(secrets.saveForSettings(defaultSettings, patch, save)).rejects.toMatchObject({ statusCode: 400 });
+    expect(save).not.toHaveBeenCalled();
+    expect(persist).toHaveBeenCalledOnce();
+    const same = await secrets.saveForSettings(defaultSettings, { llmEndpoint: 'https://API.openai.com:443/v2', llmApiKey: '***' }, save);
+    expect(secrets.effective(same).llmApiKey).toBe(values.llmApiKey);
+    expect(save).toHaveBeenCalledWith({ llmEndpoint: same.llmEndpoint });
+    const other = await secrets.saveForSettings(same, { llmEndpoint: 'https://other.invalid/v1', llmApiKey: 'replacement' }, save);
+    expect(secrets.effective(other).llmApiKey).toBe('replacement');
+    expect(secrets.publicSettings(defaultSettings).llmApiKey).toBe('');
+    expect(secrets.effective(defaultSettings).llmApiKey).toBe('');
+    expect(secrets.publicSettings(other)).not.toHaveProperty('llmApiKeyOrigin');
+    await secrets.saveForSettings(other, { llmEndpoint: defaultSettings.llmEndpoint, llmApiKey: '' }, save);
+    expect(secrets.get('llmApiKey')).toBe('');
+  });
+
+  it('honors bindings after restart with another database and rolls back only the edited key and binding', async () => {
+    let vault = { ...values, llmApiKeyOrigin: 'https://first.invalid', openaiTtsApiKeyOrigin: 'https://api.openai.com' };
+    const persist = vi.fn(async changes => (vault = { ...vault, ...changes }));
+    const secrets = new Secrets(persist, { ...environment, LLM_API_KEY_ORIGIN: vault.llmApiKeyOrigin, OPENAI_TTS_API_KEY_ORIGIN: vault.openaiTtsApiKeyOrigin });
+    await secrets.bindLegacyKeys(defaultSettings);
+    expect(persist).not.toHaveBeenCalled();
+    expect(secrets.effective(defaultSettings).llmApiKey).toBe('');
+    await secrets.saveForSettings(defaultSettings, { llmApiKey: '', llmModel: 'changed' }, patch => ({ ...defaultSettings, ...patch }));
+    expect(persist).not.toHaveBeenCalled();
+    const before = { ...vault };
+    await expect(secrets.saveForSettings(defaultSettings, { llmApiKey: 'replacement' }, () => { throw new Error('disk full'); })).rejects.toThrow('disk full');
+    expect(persist).toHaveBeenLastCalledWith({ llmApiKey: values.llmApiKey, llmApiKeyOrigin: before.llmApiKeyOrigin }, false);
+    expect(vault).toEqual(before);
+  });
+
   it('masks all four keys in public settings, overriding old raw fields', () => {
     const secrets = new Secrets(vi.fn(), environment);
     const exposed = secrets.publicSettings({ characterName: 'Review', ...values });

@@ -56,7 +56,7 @@ try {
   }
   if (!fs.statSync(directory).isDirectory()) throw new Error('Smoke profile is not a directory.');
   app.setPath('userData', directory);
-  for (const key of ['TWITCH_OAUTH_TOKEN', 'LLM_API_KEY', 'OPENAI_TTS_API_KEY', 'ELEVENLABS_API_KEY']) process.env[key] = '';
+  for (const key of ['TWITCH_OAUTH_TOKEN', 'LLM_API_KEY', 'OPENAI_TTS_API_KEY', 'ELEVENLABS_API_KEY', 'VTS_AUTH_TOKEN']) process.env[key] = '';
   delete process.env.NODE_ENV;
   // Main loads .env itself; prevent access to it while preserving its normal startup flow.
   process.loadEnvFile = () => undefined;
@@ -171,7 +171,7 @@ async function run(window) {
             }
           };
         });
-        const response = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...values, mode: 'reactive', ttsEnabled: false, avatarMode: 'disabled' }) });
+        const response = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...values, mode: 'reactive', ttsEnabled: false, avatarMode: 'internal' }) });
         if (!response.ok) throw new Error(`Saving settings failed (${response.status}).`);
         const saved = await response.json();
         if (!keys.every(key => saved[key] === '***')) throw new Error('Settings API did not mask every saved key.');
@@ -193,7 +193,14 @@ async function run(window) {
     }
     if (!overlayReady) throw new Error('Same-origin avatar overlay did not render.');
     if(await inWindow(overlay,()=>Boolean(document.querySelector('.overlay-controls'))))throw new Error('Clean OBS overlay contains controls.');
-    await inWindow(window, async () => { await window.avatarControl.closeWindow(); });
+    await inWindow(window, async () => {
+      const response = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ avatarMode: 'disabled' }) });
+      if (!response.ok) throw new Error('Disabling avatar failed.');
+    });
+    for (let attempt = 0; attempt < 40 && !overlay.isDestroyed(); attempt++) await new Promise(resolve => setTimeout(resolve, 100));
+    if (!overlay.isDestroyed() || await inWindow(window, () => Boolean(document.querySelector('.live-avatar-preview .avatar-preview')))) {
+      throw new Error('Disabling the avatar retained the OBS window or internal preview.');
+    }
     await checkWorkspace(window);
     if (process.argv.includes('--dev')) await checkDevReload(window, keys);
     await checkResponsive(window);
@@ -237,7 +244,9 @@ async function checkWorkspace(window){
     const poll=async id=>{for(let i=0;i<60;i++){const s=await read('/api/snapshot');const op=s.operations.find(o=>o.id===id);if(op&&op.outcome!=='pending')return {s,op};await new Promise(r=>setTimeout(r,25));}throw new Error('Operation did not terminate.');};
     let s=await read('/api/snapshot');if(s.runtime.state!=='stopped')throw new Error('Runtime did not begin stopped.');
     const denied=await fetch('/api/runtime/start',{method:'POST'});if(denied.status!==409)throw new Error('Live start without Twitch was accepted.');
-    await read('/api/settings','PUT',{llmEndpoint:endpoint,llmModel:'smoke-model',ttsEnabled:false});
+    const unsafe = await fetch('/api/settings', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({llmEndpoint:endpoint,llmApiKey:'***'})});
+    if(unsafe.status!==400 || (await read('/api/settings')).llmEndpoint===endpoint) throw new Error('Provider switch retained an unrelated API key.');
+    await read('/api/settings','PUT',{llmEndpoint:endpoint,llmApiKey:'vtuber-smoke-fake-local',llmModel:'smoke-model',ttsEnabled:false});
     await read('/api/llm/models','POST',{endpoint:endpoint+'/draft',apiKey:'different-fake-draft'});
     s=await read('/api/snapshot');if(s.checks.llm.state!=='configured')throw new Error('Draft check changed saved connection readiness.');
     await read('/api/llm/models','POST',{});s=await read('/api/snapshot');if(s.checks.llm.state!=='api_verified')throw new Error('Model-list check not distinguished.');

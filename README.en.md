@@ -34,7 +34,7 @@ A Windows desktop app that reads your Twitch chat, holds a conversation through 
 
 ## Download for Windows
 
-**[Download Windows x64 — v0.1.1 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.1.1/AI-VTuber-Framework-Lite-0.1.1-win-x64.zip)** · [All releases](https://github.com/Alvetore/aivtuberframework/releases)
+**[Download Windows x64 — v0.1.3 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.1.3/AI-VTuber-Framework-Lite-0.1.3-win-x64.zip)** · [All releases](https://github.com/Alvetore/aivtuberframework/releases)
 
 1. Download the ZIP from the release **Assets**.
 2. Extract the archive completely into a folder of your choice.
@@ -99,7 +99,7 @@ The release also includes `SHA256SUMS.txt` so you can verify the downloaded arch
 | Backend | Fastify 5, WebSocket, OpenAI-compatible HTTP, Twitch IRC |
 | Data | SQLite, better-sqlite3 13, WAL, transactional migrations |
 | Avatar | PixiJS 6, pixi-live2d-display 0.4, SVG, VTube Studio |
-| Quality | 140 tests, CI, production audit with no known vulnerabilities |
+| Checks | Vitest, TypeScript, Electron smoke test, CI and dependency audit |
 
 ## Architecture
 
@@ -170,6 +170,8 @@ The server listens only on `127.0.0.1`. The built interface and its API share on
 Model files are accessible only inside the selected directory, with real-path checks and an extension allowlist. There is no route for arbitrary local directories. Electron uses sandbox, `contextIsolation: true` and `nodeIntegration: false`; IPC is available only to the main frames of trusted windows.
 
 In **Connections**, fill in the model and Twitch fields, then apply the settings. **Apply and connect** uses the values you entered. Model listing access and successful generation are shown separately: an existing key only means “configured”. Twitch is considered connected after the channel login is confirmed.
+
+LLM and OpenAI Audio keys are tied to the protocol, host and port of each service. On the first launch after upgrading, the app binds existing keys to the configured addresses. Replace or delete the corresponding key when switching servers. OpenAI Audio can reuse the LLM key only on the same server.
 
 ## The studio workflow
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { Settings } from '../../shared/types';
+import { serviceOrigin } from '../../shared/secrets';
 import { LlmFormSchema, type LlmFormData } from './schemas';
 import { FormShell, Field, KeyField, validationText } from './FormShell';
 import { useFormDraft } from './drafts';
@@ -48,6 +49,7 @@ export function LlmForm({ initial, onSave, saving, notice }: Props) {
     </label>
     <Field form={form} name="llmEndpoint" label={c('Адрес API', 'API URL')} placeholder="https://api.openai.com/v1" tooltip={c('Совместимый с OpenAI адрес без /chat/completions. Пресет меняет только адрес; модель выберите самостоятельно.', 'OpenAI-compatible base URL without /chat/completions. A preset changes only the URL; choose the model yourself.')} />
     <KeyField form={form} name="llmApiKey" label={c('API-ключ модели', 'Model API key')} saved={!!initial.llmApiKey} />
+    {apiKey === '***' && serviceOrigin(endpoint) !== serviceOrigin(initial.llmEndpoint) && <p className="hint">{c('При смене сервера замените или удалите сохранённый ключ.', 'Replace or delete the saved key when switching servers.')}</p>}
     <label className="field">{c('Модель', 'Model')}
       <input list="llm-models-list" {...form.register('llmModel')} placeholder={c('Введите идентификатор модели', 'Enter a model ID')} aria-invalid={!!form.formState.errors.llmModel} />
       <datalist id="llm-models-list">{models.map(model => <option key={model} value={model} />)}</datalist>

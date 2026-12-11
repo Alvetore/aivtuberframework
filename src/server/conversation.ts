@@ -1,5 +1,5 @@
 import type { EventBus } from './event-bus.js';
-import type { AppDatabase } from './database.js';
+import type { AppDatabase, ChatRecord } from './database.js';
 import type { ChatMessage, Settings } from '../shared/types.js';
 import type { Operation, RuntimeCommand, RuntimeState } from '../shared/product.js';
 import { OpenAICompatibleProvider } from './llm.js';
@@ -80,7 +80,8 @@ export class ConversationEngine {
     const message:ChatMessage={id:input.id??crypto.randomUUID(),timestamp:input.timestamp??new Date().toISOString(),badges:input.badges??[],...input};
     return this.receive(message,'twitch',false);
   }
-  private async receive(message:ChatMessage,source:'twitch'|'test',force:boolean,operationId=crypto.randomUUID(),recordInput=true):Promise<{operationId:string}> {
+  private async receive(message:ChatMessage,source:'twitch'|'test',force:boolean,operationId=crypto.randomUUID(),initiativeContext?:ChatRecord[]):Promise<{operationId:string}> {
+    const recordInput = initiativeContext === undefined;
     const sessionId=source==='test'?null:this.runtime.sessionId;
     const profileId=this.db.activeProfileId();
     if(recordInput){
@@ -103,8 +104,9 @@ export class ConversationEngine {
     const run={controller:new AbortController(),operation:op,generation:this.generation,audioGeneration:this.audioGeneration};this.active=run;this.operation(op);
     const started=Date.now();
     try{
-      const context=source==='test'?[]:this.db.scopedContext(s.contextMessageLimit,profileId,source,sessionId).filter(r=>r.timestamp!==message.timestamp || r.message!==message.message);
-      const messages=buildMessages(s,context,source==='twitch'&&recordInput?this.db.viewer(message.twitchId):undefined,message.message);
+      const context = source === 'test' ? [] : initiativeContext ??
+        this.db.scopedContext(s.contextMessageLimit,profileId,source,sessionId).filter(r=>r.timestamp!==message.timestamp || r.message!==message.message);
+      const messages=buildMessages(s,context,source==='twitch'&&recordInput?this.db.viewer(message.twitchId,profileId):undefined,message.message);
       this.bus.emit('LLM_REQUEST',{prompt:message.message});
       const result=await this.llm.chatWithUsage(s,messages,run.controller.signal);
       op={...op,llmMs:Date.now()-started,usage:result.usage,attempts:result.attempts};
@@ -137,8 +139,10 @@ export class ConversationEngine {
     if(now<this.lastResponseAt+s.responseCooldownSeconds*1000)return;
     this.responseTimes=this.responseTimes.filter(t=>now-t<60_000);
     if(this.responseTimes.length>=s.maxResponsesPerMinute)return;
-    const recent=this.db.scopedContext(1,this.db.activeProfileId(),'twitch',this.runtime.sessionId)[0];
+    if (this.runtime.sessionId === null) return;
+    const context = this.db.feed(s.contextMessageLimit, this.runtime.sessionId);
+    const recent = context.at(-1);
     if(!recent||now-Date.parse(recent.timestamp)<s.idleTimeoutSeconds*1000)return;
-    await this.receive({id:crypto.randomUUID(),twitchId:'',username:s.characterName,message:`${s.characterName}, поддержи разговор со зрителями по недавним темам чата.`,timestamp:new Date().toISOString(),badges:[]},'twitch',false,crypto.randomUUID(),false);
+    await this.receive({id:crypto.randomUUID(),twitchId:'',username:s.characterName,message:`${s.characterName}, поддержи разговор со зрителями по недавним темам чата.`,timestamp:new Date().toISOString(),badges:[]},'twitch',false,crypto.randomUUID(),context);
   }
 }

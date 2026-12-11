@@ -34,7 +34,7 @@
 
 ## Скачать готовое приложение для Windows
 
-**[Скачать Windows x64 — v0.1.1 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.1.1/AI-VTuber-Framework-Lite-0.1.1-win-x64.zip)** · [Все релизы](https://github.com/Alvetore/aivtuberframework/releases)
+**[Скачать Windows x64 — v0.1.3 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.1.3/AI-VTuber-Framework-Lite-0.1.3-win-x64.zip)** · [Все релизы](https://github.com/Alvetore/aivtuberframework/releases)
 
 1. Скачайте ZIP из раздела **Assets** релиза.
 2. Полностью распакуйте архив в удобную папку.
@@ -99,7 +99,7 @@ Node.js и npm для готовой сборки не нужны. Python пон
 | Backend | Fastify 5, WebSocket, OpenAI-compatible HTTP, Twitch IRC |
 | Данные | SQLite, better-sqlite3 13, WAL, транзакционные миграции |
 | Аватар | PixiJS 6, pixi-live2d-display 0.4, SVG, VTube Studio |
-| Качество | 140 тестов, CI, production audit без известных уязвимостей |
+| Проверки | Vitest, TypeScript, тест запуска Electron, CI и аудит зависимостей |
 
 ## Архитектура
 
@@ -170,6 +170,8 @@ Electron запускает backend и в dev-режиме. Vite проксир�
 Файлы модели доступны только внутри выбранного каталога, с проверкой реального пути и допустимых расширений. Маршрута для произвольных локальных каталогов нет. Electron использует sandbox, `contextIsolation: true` и `nodeIntegration: false`; IPC доступен только основным фреймам доверенных окон.
 
 В «Подключениях» заполните модель и Twitch, затем примените настройки. «Применить и подключить» использует введённые данные. Доступ к списку моделей и успешная генерация отображаются отдельно: наличие ключа означает только «настроено». Twitch считается подключённым после подтверждения входа в канал.
+
+Ключи LLM и OpenAI Audio привязаны к протоколу, хосту и порту сервиса. При первом запуске после обновления программа привязывает ранее сохранённые ключи к текущим адресам. При смене сервера замените или удалите соответствующий ключ. OpenAI Audio может использовать ключ LLM только на том же сервере.
 
 ## Рабочая студия
 
