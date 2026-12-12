@@ -25,10 +25,10 @@ export function twitchChannelKey(channel: string) {
   return channel.trim().replace(/^#/, '').toLowerCase();
 }
 
-export interface RuntimeState { state: 'stopped'|'running'|'paused'; muted: boolean; reason?: string; sessionId: number|null; profileId: string; cooldownUntil: number; topic?: string; selectedId?: string; followUps?: boolean; lastSessionId?: number; captions?: boolean; }
+export interface RuntimeState { state: 'stopped'|'running'|'paused'; muted: boolean; reason?: string; sessionId: number|null; profileId: string; cooldownUntil: number; topic?: string; selectedId?: string; followUps?: boolean; smartSelection?: boolean; autoPick?: { questions: number; viewers: number }; lastSessionId?: number; captions?: boolean; }
 export const OperationSchema = z.object({
   id: z.string(), messageId: z.string().optional(), replyId: z.string().optional(), author: z.string(), prompt: z.string(), text: z.string().optional(),
-  trigger: z.enum(['message','idle','manual','follow_up']).optional(), priorReason: z.string().optional(),
+  trigger: z.enum(['message','idle','manual','follow_up','automatic']).optional(), groupSize: z.number().int().positive().optional(), priorReason: z.string().optional(),
   profileId: z.string(), sessionId: z.number().nullable(), source: z.enum(['twitch','test']),
   stage: z.enum(['received','generating','synthesizing','queued','speaking','finished']), outcome: z.enum(['pending','completed','skipped','cancelled','failed']),
   reason: z.string().optional(), error: z.string().optional(), retryAfterMs: z.number().optional(), createdAt: z.string(), finishedAt: z.string().optional(),
@@ -39,7 +39,7 @@ export type Operation = z.infer<typeof OperationSchema>;
 export function selectableMessage(op: Operation, sessionId: number|null, profileId: string): boolean {
   return sessionId !== null && op.sessionId === sessionId && op.profileId === profileId &&
     op.source === 'twitch' && !!op.messageId && op.outcome === 'skipped' &&
-    ['busy','cooldown','minute_limit','not_addressed'].includes(op.reason ?? '');
+    ['busy','cooldown','minute_limit','not_addressed','not_selected','selection_full','similar','already_answered'].includes(op.reason ?? '');
 }
 export interface FeedMessage { id: string; username: string; message: string; timestamp: string; isBotResponse: boolean; source: 'twitch'|'test'|'legacy'; profileId?: string; sessionId?: number|null; replyToId?: string; operationId?: string; }
 export interface ConnectionCheck { state: 'unconfigured'|'configured'|'checking'|'api_verified'|'response_verified'|'error'; message?: string; checkedAt?: string; }
@@ -61,7 +61,7 @@ export interface ProductEvent { type: string; payload: unknown; serverInstanceId
 
 export const PublicSettingsSchema=SettingsSchema.refine(s=>['twitchOauthToken','llmApiKey','openaiTtsApiKey','elevenlabsApiKey'].every(key=>{const value=s[key as keyof typeof s];return value===undefined||value===''||value==='***';}),'Public settings must not contain credentials');
 export const StatusSchema=z.object({twitch:z.enum(['connected','disconnected']),llm:z.enum(['ready','unconfigured']),tts:z.enum(['speaking','idle','disabled']),avatar:z.enum(['connected','disabled','disconnected'])});
-export const RuntimeStateSchema=z.object({state:z.enum(['stopped','running','paused']),muted:z.boolean(),reason:z.string().optional(),sessionId:z.number().nullable(),profileId:z.string(),cooldownUntil:z.number(),topic:z.string().optional(),selectedId:z.string().optional(),followUps:z.boolean().optional(),lastSessionId:z.number().optional(),captions:z.boolean().optional()});
+export const RuntimeStateSchema=z.object({state:z.enum(['stopped','running','paused']),muted:z.boolean(),reason:z.string().optional(),sessionId:z.number().nullable(),profileId:z.string(),cooldownUntil:z.number(),topic:z.string().optional(),selectedId:z.string().optional(),followUps:z.boolean().optional(),smartSelection:z.boolean().optional(),autoPick:z.object({questions:z.number().int().positive(),viewers:z.number().int().positive()}).optional(),lastSessionId:z.number().optional(),captions:z.boolean().optional()});
 export const QueueSchema=z.object({state:z.enum(['speaking','idle']),pending:z.number().int().min(0),text:z.string().optional(),operationId:z.string().optional()});
 export const LogSchema=z.object({id:z.string(),time:z.string(),level:z.enum(['info','error']),source:z.string(),message:z.string()});
 export const FeedSchema=z.object({id:z.string(),username:z.string(),message:z.string(),timestamp:z.string(),isBotResponse:z.boolean(),source:z.enum(['twitch','test','legacy']),profileId:z.string().optional(),sessionId:z.number().nullable().optional(),replyToId:z.string().optional(),operationId:z.string().optional()});

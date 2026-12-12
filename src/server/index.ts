@@ -205,6 +205,10 @@ app.get('/api/snapshot',()=>snapshot());
 app.get('/api/operations/:id',(request,reply)=>{const id=z.string().uuid().parse((request.params as {id:string}).id);const op=db.getOperation(id);return op??reply.code(404).send({error:'Операция не найдена.'});});
 app.post('/api/runtime/:command', async (request)=>{cancelLipTest();return engine.command(RuntimeCommandSchema.parse((request.params as {command:string}).command));});
 registerViewerNotes(app, db);
+app.put('/api/live/smart-selection', async request => {
+  engine.setSmartSelection(z.object({enabled:z.boolean()}).strict().parse(request.body).enabled);
+  return engine.state;
+});
 app.put('/api/live/follow-ups', async request => {
   engine.setFollowUps(z.object({enabled:z.boolean()}).strict().parse(request.body).enabled);
   return engine.state;

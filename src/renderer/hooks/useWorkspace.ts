@@ -50,13 +50,18 @@ export function useWorkspace(){
   const run=useCallback(async<T,>(action:()=>Promise<T>):Promise<T>=>{
     setBusy(true);setError('');try{return await action();}catch(e){setError((e as Error).message);throw e;}finally{setBusy(false);}
   },[]);
-  const command=useCallback(async(command:RuntimeCommand)=>{await run(()=>api(`/api/runtime/${command}`,{method:'POST'}));await refresh();},[run,refresh]);
+  // Keep the controls locked until React receives the new snapshot. Otherwise a
+  // second click can re-send the old checkbox value between the PUT and refresh.
+  const command=useCallback((command:RuntimeCommand)=>run(async()=>{
+    await api(`/api/runtime/${command}`,{method:'POST'});
+    await refresh();
+  }),[run,refresh]);
   const test=useCallback((text:string,voice=false)=>run(()=>api<{operationId:string}>('/api/test-message',{method:'POST',body:JSON.stringify({text,voice})})),[run]);
   const save=useCallback(async(data:Partial<Settings>)=>{await run(async()=>{await api('/api/settings',{method:'PUT',body:JSON.stringify(data)});await refresh();});},[run,refresh]);
   const avatarState=useCallback((state:'loaded'|'loading'|'error',error?:string)=>sendRef.current({type:'avatar_state',payload:{state,error}}),[]);
-  const live=useCallback(async (action:'topic'|'selection'|'captions'|'follow-ups', body:object)=>{
-    await run(()=>api('/api/live/'+action,{method:'PUT',body:JSON.stringify(body)}));
+  const live=useCallback((action:'topic'|'selection'|'captions'|'follow-ups'|'smart-selection', body:object)=>run(async()=>{
+    await api('/api/live/'+action,{method:'PUT',body:JSON.stringify(body)});
     await refresh();
-  },[run,refresh]);
+  }),[run,refresh]);
   return {snapshot,connection,busy,error,playerReady,live,command,test,save,refresh,avatarState,mouthOpen};
 }

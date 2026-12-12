@@ -249,6 +249,13 @@ async function checkViewerMemory(window, phase) {
     await click('.desk-tabs .segmented-control button:first-child');
     await click('[data-action="follow-ups"]');
     await wait(async ()=>(await state()).runtime.followUps);
+    const toggle = '[data-action="smart-selection"]';
+    for (const enabled of [true,false,true,false]) {
+      await click(toggle);
+      await wait(async ()=>(await state()).runtime.smartSelection === enabled);
+      await wait(()=>!document.querySelector(toggle)?.disabled);
+      if (document.querySelector(toggle)?.checked !== enabled) throw new Error('Desk enabled before auto pick state was applied.');
+    }
     await click('[data-action="viewers"]');
     await click('.viewer-dialog .viewer-list button');
     const note = 'puzzle fan fixture';
@@ -271,7 +278,7 @@ async function checkViewerMemory(window, phase) {
     if (row.note !== (phase==='clear'?note:null)) throw new Error('Unexpected viewer note after edit.');
     await click('.viewer-dialog .panel-heading button');
   },phase);
-  console.log(JSON.stringify({smoke:'viewer-memory',phase,followUps:true,snapshotPrivate:true}));
+  console.log(JSON.stringify({smoke:'viewer-memory',phase,followUps:true,smartSelection:true,snapshotPrivate:true}));
 }
 
 async function checkLiveDesk(window) {

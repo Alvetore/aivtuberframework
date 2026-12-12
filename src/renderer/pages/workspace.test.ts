@@ -56,6 +56,21 @@ describe('Workspace presentation invariants', () => {
     expect(html).toContain('Hello Alice!');
     expect(html.match(/id="message-viewer-message"/g)).toHaveLength(1);
   });
+  it('shows the automatic pick, group size and a way to cancel it', () => {
+    const s = fixture();
+    s.runtime = {...s.runtime,state:'running',sessionId:1,smartSelection:true,selectedId:'op-a',autoPick:{questions:4,viewers:2}};
+    s.operations = [operation({outcome:'skipped',source:'twitch',sessionId:1,messageId:'m',reason:'not_selected'})];
+    s.feed = [{id:'m',username:'Viewer',message:'How are you?',timestamp:s.operations[0].createdAt,isBotResponse:false,source:'twitch',profileId:'first',sessionId:1}];
+    const html = render(LivePage,{snapshot:s,connected:true,busy:false,error:'',onCommand:async()=>{},onTest:async()=>({operationId:'test'}),onNavigate:()=>{}});
+    expect(html).toContain('Автовыбор вопросов');
+    expect(html).toContain('Вариантов · 4');
+    expect(html).toContain('Спросили · 2');
+    expect(html).toContain('Снять выбор');
+    expect(html).not.toContain('Вопрос участвовал в автовыборе');
+    const detail = render(OperationDetail,{operation:operation({trigger:'automatic',groupSize:2,outcome:'completed'})});
+    expect(detail).toContain('Общий ответ для зрителей · 2');
+  });
+
   it('shows unknown metrics as unknown and preserves factual zero', () => {
     const unknown = render(OperationDetail,{operation:operation({outcome:'completed'})});
     expect(unknown).toContain('Нет данных');

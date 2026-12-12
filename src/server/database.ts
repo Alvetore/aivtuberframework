@@ -157,16 +157,16 @@ export class AppDatabase {
   tagMessage(id:string,meta:{profileId:string;sessionId:number|null;source:'twitch'|'test';replyToId?:string;operationId?:string}): void {
     this.db.prepare('INSERT OR REPLACE INTO message_context VALUES (?,?,?,?,?,?)').run(id,meta.profileId,meta.sessionId,meta.source,meta.replyToId??null,meta.operationId??null);
   }
-  scopedContext(limit: number, profileId: string, source: 'twitch'|'test', sessionId: number|null, excludeId?: string): ChatRecord[] {
+  scopedContext(limit: number, profileId: string, source: 'twitch'|'test', sessionId: number|null, excludeIds: string[] = []): ChatRecord[] {
     // Unassigned legacy rows remain available to the original profile, outside live sessions only.
     const legacy = source === 'twitch' && sessionId === null &&
       Boolean((this.db.prepare('SELECT legacy_context FROM profiles WHERE id=?').get(profileId) as {legacy_context:number})?.legacy_context);
     const rows = this.db.prepare(`SELECT m.username,m.message,m.timestamp,m.is_bot_response AS isBotResponse
       FROM messages m ${legacy ? 'LEFT JOIN' : 'JOIN'} message_context c ON c.message_id=m.id
-      WHERE m.id IS NOT ? AND ((c.profile_id=? AND c.source=? AND c.session_id IS ?)
+      WHERE m.id NOT IN (SELECT value FROM json_each(?)) AND ((c.profile_id=? AND c.source=? AND c.session_id IS ?)
         ${legacy ? 'OR c.message_id IS NULL' : ''})
       ORDER BY m.timestamp DESC,m.rowid DESC LIMIT ?`)
-      .all(excludeId ?? null, profileId, source, sessionId, limit) as ChatRecord[];
+      .all(JSON.stringify(excludeIds), profileId, source, sessionId, limit) as ChatRecord[];
     return rows.map(r=>({...r,isBotResponse:Boolean(r.isBotResponse)})).reverse();
   }
   feed(limit=100,sessionId?:number,offset=0): FeedMessage[] {
@@ -180,11 +180,11 @@ export class AppDatabase {
   }
   private sessionSummary(r:any):SessionSummary {
     // Aggregate in SQL instead of loading and parsing every operation row.
-    // Skipped decisions never call the provider. Unknown usage for a real
-    // attempt still makes the total unknown, including cancelled attempts.
+    // A reply suppressed after generation still consumes tokens.
+    // Unknown usage for a real attempt makes the session total unknown.
     const stats = this.db.prepare(`SELECT count(*) AS opCount,
       CASE WHEN count(*) = count(tokens) THEN sum(tokens) END AS totalTokens
-      FROM (SELECT CASE WHEN json_extract(data,'$.outcome')='skipped' THEN 0
+      FROM (SELECT CASE WHEN json_extract(data,'$.outcome')='skipped' AND json_extract(data,'$.llmMs') IS NULL THEN 0
                         ELSE json_extract(data,'$.usage.totalTokens') END AS tokens
             FROM operations WHERE session_id=?)`).get(r.id) as {opCount:number;totalTokens:number|null};
     return {id:r.id,profileId:r.profile_id??null,profileName:r.profile_name??null,startTime:r.start_time,endTime:r.end_time,messageCount:r.message_count,legacy:Boolean(r.legacy),operationCount:stats.opCount,totalTokens:stats.totalTokens};

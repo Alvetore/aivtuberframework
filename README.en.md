@@ -175,6 +175,15 @@ LLM and OpenAI Audio keys are tied to the protocol, host and port of each servic
 
 ## The studio workflow
 
+### Auto pick questions in development · 0.4.0
+
+The development branch adds **Auto pick questions** to the desk. It is off by default and is not included in the 0.3.0 download.
+
+- The host waits two seconds and picks one message. Direct questions and questions shared by several viewers get priority. While the host is busy, candidates may change until 45 seconds after selection began. Manual choices and follow-ups take priority.
+- **Now** shows the current pick and how many viewers asked. Clear the pick or choose **Answer next** under a different message. Group replies omit viewer notes.
+- Local rules match variations in case, whitespace, punctuation and some introductory phrases. Paraphrases may be treated as new questions.
+- For one minute auto pick skips questions already handled. If the model repeats a recent reply of four or more words, the studio suppresses it in chat, speech and captions. Token usage still counts.
+
 ### Conversations and viewer memory in 0.3.0
 
 - Enable **Follow up** on the desk for the current session. When the host ends a reply with a question, the same viewer has 45 seconds to answer without a mention. With voice enabled the timer starts after successful playback. Response limits still apply. You can clear or replace a waiting reply on the desk.

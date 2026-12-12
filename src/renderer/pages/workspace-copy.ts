@@ -22,6 +22,11 @@ export function operationLabel(operation: Operation, english = false): string {
 export function reasonLabel(reason: string | undefined, english = false): string {
   if (!reason) return '';
   const reasons: Record<string, [string, string]> = {
+    selection_full: ['Достигнут лимит вариантов', 'Candidate limit reached'],
+    not_selected: ['Вопрос участвовал в автовыборе', 'Considered for auto pick'],
+    similar: ['Похожий вопрос уже в работе', 'Similar question already pending'],
+    already_answered: ['Вопрос уже обработан за последнюю минуту', 'Question handled in the last minute'],
+    repeated_reply: ['Модель повторила недавний ответ. Реплика скрыта', 'The model repeated a recent reply. Output suppressed'],
     not_addressed: ['Сообщение не требует ответа', 'No response requested'],
     paused: ['Ведущая на паузе', 'Host is paused'], stopped: ['Ведущая остановлена', 'Host is stopped'],
     user_pause: ['Эфир поставлен на паузу. Продолжите, когда будете готовы.', 'The live session is paused. Resume when ready.'],

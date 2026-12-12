@@ -130,7 +130,10 @@ button.operation-row{display:flex;align-items:center;justify-content:space-betwe
 .stream-topic>span{flex:1 1 190px;white-space:pre-wrap}
 .stream-topic label{flex:1 1 300px}
 .dialogue-tools{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;padding:0 3px}
-.dialogue-tools .hint{flex:1 1 270px;margin:0;font-size:12px;line-height:1.45}
+.dialogue-help{font-size:12px;line-height:1.5;color:#c5bcd3;flex:1 1 150px}
+.dialogue-help summary{cursor:pointer;color:#c5a5ed}
+.dialogue-help[open]{flex-basis:100%;order:1}
+.dialogue-help p{margin:6px 0}
 .viewer-dialog{width:min(480px,90vw);max-height:85vh;overflow:auto;color:#eee9f8;font-size:14px;overflow-wrap:anywhere;box-shadow:0 20px 70px #08070b88}
 .viewer-dialog::backdrop{background:#090712b8}
 .viewer-dialog input,.viewer-dialog textarea{display:block;width:100%;margin:10px 0 6px}

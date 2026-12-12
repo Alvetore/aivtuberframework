@@ -17,7 +17,7 @@ export interface LivePageProps {
   snapshot: Snapshot; connected: boolean; busy: boolean; error: string;
   onCommand: (command: RuntimeCommand) => Promise<void>;
   playerReady?: boolean; visible?: boolean;
-  onLive?: (action: 'topic'|'selection'|'captions'|'follow-ups',body: object)=>Promise<void>;
+  onLive?: (action: 'topic'|'selection'|'captions'|'follow-ups'|'smart-selection',body: object)=>Promise<void>;
   onTest: (text: string, voice: boolean) => Promise<{operationId: string}>;
   avatarPreview?: ReactNode;
   onNavigate: (section: string, guided?:boolean) => void;
@@ -52,12 +52,17 @@ export function MessageFeed({ messages, operations = [], onSelect, demo, session
         !!message.profileId && selectableMessage(operation,session,message.profileId);
       return <li className={`feed-message ${message.isBotResponse ? 'bot' : ''}`} key={message.id} id={`message-${message.id}`}>
         <div className="feed-meta"><strong>{message.username}</strong><time dateTime={message.timestamp}>{new Date(message.timestamp).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</time><span className="subtle-label">{demo ? c('Демо','Demo') : message.source === 'test' ? c('Тест', 'Test') : message.source === 'legacy' ? c('Архив', 'Legacy') : 'Twitch'}</span></div>
-        {message.replyToId && <a className="reply-link" href={`#message-${message.replyToId}`}>{c('Ответ', 'Reply')} {repliedTo ? `${c('для', 'to')} ${repliedTo.username}: ${repliedTo.message.slice(0, 90)}` : c('на предыдущее сообщение', 'to an earlier message')}</a>}
+        {message.replyToId && <a className="reply-link" href={`#message-${message.replyToId}`}>
+          {operation?.groupSize && operation.groupSize > 1
+            ? `${c('Общий ответ', 'Group reply')} · ${operation.groupSize} · ${operation.prompt.slice(0,90)}`
+            : repliedTo ? `${c('Ответ для','Reply to')} ${repliedTo.username}: ${repliedTo.message.slice(0,90)}`
+              : c('Ответ на предыдущее сообщение', 'Reply to an earlier message')}
+        </a>}
         <p>{message.message}</p>
         <div className="feed-actions">
         {actionable && operation && <button className="choose" type="button" disabled={!onChoose} aria-pressed={chosen===operation.id}
           onClick={()=>onChoose?.(chosen===operation.id?undefined:operation.id)}>{chosen===operation.id?c('Снять выбор','Clear selection'):c('Ответить следом','Answer next')}</button>}
-        {operation && <button className={`operation-link outcome-${operation.outcome}`} type="button" onClick={() => onSelect?.(operation.id)}>{operationLabel(operation, c('ru', 'en') === 'en')}{operation.reason ? ` · ${reasonLabel(operation.reason, c('ru', 'en') === 'en')}` : ''}</button>}
+        {operation && <button className={`operation-link outcome-${operation.outcome}`} type="button" onClick={() => onSelect?.(operation.id)}>{chosen===operation.id ? c('В очереди','Up next') : operationLabel(operation, c('ru', 'en') === 'en')}{chosen!==operation.id && operation.reason ? ` · ${reasonLabel(operation.reason, c('ru', 'en') === 'en')}` : ''}</button>}
         </div>
       </li>;
     })}
@@ -69,7 +74,8 @@ export function OperationDetail({ operation }: {operation: Operation}) {
   const en = c('ru', 'en') === 'en';
   return <div className="operation-detail">
     <span className={`state-badge outcome-${operation.outcome}`}>{operationLabel(operation, en)}</span>
-    <p className="hint">{operation.trigger==='follow_up'?c('Продолжение диалога','Follow-up'):operation.trigger==='manual'?c('Ручной выбор','Manual selection'):operation.trigger==='idle'?c('Инициатива ведущей','Host initiative'):operation.source === 'test' ? c('Локальный тест', 'Local test') : 'Twitch'} · {operation.author}</p>
+    <p className="hint">{operation.trigger==='automatic'?c('Автовыбор','Auto pick'):operation.trigger==='follow_up'?c('Продолжение диалога','Follow-up'):operation.trigger==='manual'?c('Ручной выбор','Manual selection'):operation.trigger==='idle'?c('Инициатива ведущей','Host initiative'):operation.source === 'test' ? c('Локальный тест', 'Local test') : 'Twitch'} · {operation.author}</p>
+    {operation.groupSize && operation.groupSize > 1 && <p className="hint">{c('Общий ответ для зрителей','Viewers sharing this question')} · {operation.groupSize}</p>}
     {operation.priorReason && <p className="hint">{c('Почему было пропущено','Originally skipped')} · {reasonLabel(operation.priorReason,en)}</p>}
     {operation.reason && <p>{reasonLabel(operation.reason, en)}</p>}
     {operation.error && <p className="inline-error" role="alert">{operation.error}</p>}
@@ -237,8 +243,18 @@ export function LivePage(props:LivePageProps) {
             onChange={e=>void props.onLive?.('follow-ups',{enabled:e.target.checked}).catch(()=>{})}/>
           {c('Продолжать диалог','Follow up')}
         </label>
-        <span className="hint">{c('После вопроса ведущей зритель может ответить без упоминания в течение 45 секунд.',
-          'After the host asks a question, the viewer can reply without a mention for 45 seconds.')}</span>
+        <label className="inline-check">
+          <input type="checkbox" checked={!!runtime.smartSelection} disabled={!enabled} data-action="smart-selection"
+            onChange={e=>void props.onLive?.('smart-selection',{enabled:e.target.checked}).catch(()=>{})}/>
+          {c('Автовыбор вопросов','Auto pick questions')}
+        </label>
+        <details className="dialogue-help">
+          <summary>{c('Как это работает?', 'How does it work?')}</summary>
+          <p>{c('После вопроса ведущей у зрителя есть 45 секунд, чтобы ответить без упоминания.',
+            'After the host asks a question, the viewer has 45 seconds to reply without a mention.')}</p>
+          <p>{c('Автовыбор ждёт 2 секунды и выбирает один вопрос. Приоритет получают прямые обращения и вопросы от нескольких зрителей. Минуту ведущая пропускает повторы. Ручной выбор важнее автоматического.',
+            'Auto pick waits 2 seconds and selects one question. It gives priority to direct mentions and questions shared by several viewers. Repeats are skipped for one minute. Manual selection takes priority.')}</p>
+        </details>
         {props.visible !== false && tab === 'live' && props.connected &&
           <ViewerMemory key={real.serverInstanceId+runtime.profileId+channel} profileId={runtime.profileId} channel={channel} disabled={!enabled}/>}
       </div>}
@@ -266,7 +282,10 @@ export function LivePage(props:LivePageProps) {
             <p className="current-action">{pending?operationLabel(pending,en):queue.state==='speaking'?c('Проверка голоса','Voice preview'):runtime.muted?c('Звук выключен','Muted'):running?c('Слушает чат','Listening to chat'):c('Ожидание запуска','Waiting to start')}</p>
             {queue.text&&<p className="queue-text">{queue.text}</p>}
             {cooldown>0&&<p className="hint">{c('До следующего ответа','Cooldown')} · {cooldown} {c('с','s')}</p>}
-            {chosen&&<div className="next-choice"><strong>{chosen.trigger==='follow_up'?c('Продолжение диалога','Follow-up'):c('Следом','Up next')} · {chosen.author}</strong><p>{chosen.prompt}</p>
+            {chosen&&<div className="next-choice">
+              <strong>{runtime.autoPick ? c('Автовыбор','Auto pick') : chosen.trigger==='follow_up'?c('Продолжение диалога','Follow-up'):c('Следом','Up next')} · {chosen.author}</strong>
+              {runtime.autoPick && <p className="hint">{c('Вариантов','Candidates')} · {runtime.autoPick.questions} / {c('Спросили','Viewers asking')} · {runtime.autoPick.viewers}{runtime.autoPick.viewers===100?'+':''}</p>}
+              <p>{chosen.prompt}</p>
               <button type="button" className="text-button" disabled={!enabled} onClick={()=>choose()}>{c('Снять выбор','Clear selection')}</button></div>}
             {demo&&pending&&<button type="button" className="text-button" onClick={()=>setSample(demoAction(s,'finish',en))}>{c('Закончить реплику','Finish line')}</button>}
           </article>
