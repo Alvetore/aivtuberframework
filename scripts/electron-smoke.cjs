@@ -193,6 +193,7 @@ async function run(window) {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     if (!overlayReady) throw new Error('Same-origin avatar overlay did not render.');
+    await checkExpressions(window, overlay);
     if(await inWindow(overlay,()=>Boolean(document.querySelector('.overlay-controls'))))throw new Error('Clean OBS overlay contains controls.');
     await inWindow(window, async () => {
       const response = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ avatarMode: 'disabled' }) });
@@ -281,6 +282,46 @@ async function checkViewerMemory(window, phase) {
   console.log(JSON.stringify({smoke:'viewer-memory',phase,followUps:true,smartSelection:true,snapshotPrivate:true}));
 }
 
+async function checkExpressions(window, overlay) {
+  await inWindow(window, async () => {
+    const wait = async predicate => {
+      for (let n=0;n<60;n++) {
+        const node = await predicate();
+        if (node) return node;
+        await new Promise(resolve=>setTimeout(resolve,35));
+      }
+      throw new Error('Avatar UI did not reach expected state: '+predicate);
+    };
+    document.querySelector('.desk-tabs .segmented-control button:first-child').click();
+    const toggle=await wait(()=>document.querySelector('[data-action="expressions"]:enabled'));
+    if (toggle.checked) throw new Error('Automatic expressions must be opt-in.');
+    for (const enabled of [true,false]) {
+      toggle.click();
+      await wait(async ()=>(await (await fetch('/api/snapshot')).json()).runtime.expressions===enabled);
+      await wait(()=>!toggle.disabled && toggle.checked===enabled);
+    }
+    const invalid = await fetch('/api/live/expressions',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:'false'})});
+    if (invalid.ok) throw new Error('Invalid expressions setting accepted.');
+    document.querySelector('.avatar-panel .text-button').click();
+    await wait(()=>document.querySelector('.media-preview svg[data-expression="neutral"]'));
+    const original=window.fetch;
+    let requests=0;
+    window.fetch=async()=>{requests++;throw new Error('Unexpected face preview request');};
+    try {
+      for (const face of ['smile','curious','neutral','surprised']) {
+        const button=document.querySelector('[data-face="'+face+'"]');
+        button.click();
+        await wait(()=>button.getAttribute('aria-pressed')==='true' && document.querySelector('.media-preview svg')?.dataset.expression===face);
+        if (!document.querySelector('.live-avatar-preview svg[data-expression="neutral"]')) throw new Error('Local expression changed the desk.');
+      }
+    } finally {window.fetch=original;}
+    if (requests) throw new Error('Preview contacted API.');
+  });
+  if (!await inWindow(overlay,()=>Boolean(document.querySelector('svg[data-expression="neutral"]')))) throw new Error('Local expression changed OBS.');
+  await inWindow(window,()=>document.querySelector('nav button').click());
+  console.log(JSON.stringify({smoke:'avatar-expressions',localOnly:true,optIn:true,observedFaces:4}));
+}
+
 async function checkLiveDesk(window) {
   await inWindow(window,async()=>{
     const wait = () => new Promise(resolve=>setTimeout(resolve,65));
@@ -296,13 +337,33 @@ async function checkLiveDesk(window) {
     window.fetch=async(...args)=>{calls.push(args[0]);throw new Error('Unexpected demo request');};
     try {
       await click('[data-action="demo"]');
+      const checkFace=(name,caption)=>{
+        if(document.querySelector('.live-avatar-preview svg')?.dataset.expression!==name ||
+          Boolean(document.querySelector('.broadcast-caption'))!==caption)throw new Error('Unexpected demo face or caption, expected '+name+' / '+caption);
+      };
+      checkFace('smile',true);
+      const mouth=()=>document.querySelector('.live-avatar-preview .avatar-mouth')?.getAttribute('d');
+      const initial=mouth();
+      for(let i=0;i<20 && mouth()===initial;i++)await wait();
+      if(!initial || !mouth() || initial===mouth())throw new Error('Demo mouth did not move during speech.');
+      await click('[data-action="expressions"]');
+      checkFace('neutral',true);
+      await click('[data-action="expressions"]');
+      await click('[data-action="captions"]');
+      checkFace('smile',false);
+      await click('[data-action="captions"]');
       await click('.choose');
       if(!document.querySelector('.next-choice'))throw new Error('No question selected.');
       await click('.now-panel > .text-button');
+      checkFace('surprised',true);
       if(!document.querySelector('.broadcast-caption')?.textContent.includes('янтарное'))throw new Error('Selected demo reply was not captioned.');
       await click('[data-action="primary"]');
-      if(document.querySelector('.broadcast-caption'))throw new Error('Pause kept a caption.');
+      checkFace('neutral',false);
       await click('[data-action="primary"]');
+      await click('.choose');
+      checkFace('curious',true);
+      await click('[data-action="interrupt"]');
+      checkFace('neutral',false);
       await click('.runtime-actions .stop');
       await click('.live-workspace .danger');
       if(!document.querySelector('.live-metrics'))throw new Error('Missing demo summary.');
@@ -317,7 +378,7 @@ async function checkLiveDesk(window) {
     await click('nav button');
     await click('.desk-tabs .segmented-control button:first-child');
   });
-  console.log(JSON.stringify({smoke:'desk',demoIsolated:true,manualQuestion:true,obscaptions:true,twitchNavigation:true}));
+  console.log(JSON.stringify({smoke:'desk',demoIsolated:true,manualQuestion:true,obscaptions:true,expressions:true,mouthMotion:true,twitchNavigation:true}));
 }
 
 async function checkWorkspace(window){

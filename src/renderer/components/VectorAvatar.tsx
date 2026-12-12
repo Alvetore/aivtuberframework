@@ -1,6 +1,19 @@
 import { useId } from 'react';
-export function VectorAvatar({mouthOpen = 0, blinking = false}: {mouthOpen?:number;blinking?:boolean}) { const instance = useId().replace(/:/g, ''); return (
-          <svg viewBox="0 0 400 550" width="100%" height="100%">
+import type { Expression } from '../../shared/product';
+
+export function VectorAvatar({mouthOpen = 0, blinking = false, expression = 'neutral'}: {
+  mouthOpen?: number; blinking?: boolean; expression?: Expression;
+}) {
+  const instance = useId().replace(/:/g, '');
+  const happy = expression === 'smile';
+  const curious = expression === 'curious';
+  const surprised = expression === 'surprised';
+  const open = Math.min(1, Math.max(0, mouthOpen));
+  const width = (surprised ? 7 : happy ? 19 : 12) + open * 8;
+  const height = open * 23;
+  const curve = happy ? 10 : curious ? 2 : 5;
+  return (
+          <svg data-expression={expression} viewBox="0 0 400 550" width="100%" height="100%">
             <defs>
               <linearGradient id={instance + 'hairGrad'} x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="#c084fc" />
@@ -20,11 +33,13 @@ export function VectorAvatar({mouthOpen = 0, blinking = false}: {mouthOpen?:numb
             <polygon points="200,430 170,400 230,400" fill="#a855f7" />
 
             <rect x="180" y="340" width="40" height="70" fill={`url(#${instance}skinGrad)`} rx="10" />
+            <g className="avatar-head" style={{transform:`rotate(${curious ? -6 : happy ? 2 : 0}deg)`}}>
             <ellipse cx="200" cy="270" rx="85" ry="95" fill={`url(#${instance}skinGrad)`} />
 
-            <ellipse cx="145" cy="285" rx="14" ry="7" fill="#fda4af" opacity="0.6" />
-            <ellipse cx="255" cy="285" rx="14" ry="7" fill="#fda4af" opacity="0.6" />
+            <ellipse cx="145" cy="285" rx="14" ry="7" fill="#fda4af" opacity={happy ? 0.94 : 0.5} />
+            <ellipse cx="255" cy="285" rx="14" ry="7" fill="#fda4af" opacity={happy ? 0.94 : 0.5} />
 
+            <g className="avatar-eyes" style={{transform:`scaleY(${surprised ? 1.14 : happy ? 0.81 : 1})`}}>
             {blinking ? (
               <>
                 <path d="M140 255 Q160 265 175 255" stroke="#3b0764" strokeWidth="4" strokeLinecap="round" fill="none" />
@@ -44,24 +59,17 @@ export function VectorAvatar({mouthOpen = 0, blinking = false}: {mouthOpen?:numb
               </>
             )}
 
-            <path d="M138 220 Q155 210 172 222" stroke="#6b21a8" strokeWidth="3.5" strokeLinecap="round" fill="none" />
-            <path d="M228 222 Q245 210 262 220" stroke="#6b21a8" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+            </g>
+            <path className="avatar-brow" style={{transform:`translateY(${surprised ? -11 : curious ? -9 : 0}px)`}} d="M138 220 Q155 210 172 222" stroke="#6b21a8" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+            <path className="avatar-brow" style={{transform:`translateY(${surprised ? -11 : curious ? 3 : 0}px)`}} d="M228 222 Q245 210 262 220" stroke="#6b21a8" strokeWidth="3.5" strokeLinecap="round" fill="none" />
             <circle cx="200" cy="280" r="2" fill="#d97706" opacity="0.4" />
 
-            {mouthOpen > 0.08 ? (
-              <ellipse
-                cx="200"
-                cy={310 + mouthOpen * 4}
-                rx={12 + mouthOpen * 14}
-                ry={4 + mouthOpen * 18}
-                fill="#be123c"
-              />
-            ) : (
-              <path d="M190 312 Q200 317 210 312" stroke="#be123c" strokeWidth="3" strokeLinecap="round" fill="none" />
-            )}
+            <path className="avatar-mouth" stroke="#a51b47" fill="#851936" strokeWidth="3" strokeLinejoin="round"
+              d={`M${200-width} 310 Q200 ${310+curve-height*.62} ${200+width} 310 Q200 ${310+curve+height*1.38} ${200-width} 310 Z`}/>
 
             <path d="M110 230 C120 160 160 140 200 140 C240 140 280 160 290 230 C280 200 250 180 230 200 C210 180 190 180 170 200 C150 180 120 200 110 230 Z" fill={`url(#${instance}hairGrad)`} />
             <path d="M115 220 C100 270 95 340 120 380 C110 320 125 260 135 230 Z" fill={`url(#${instance}hairGrad)`} />
             <path d="M285 220 C300 270 305 340 280 380 C290 320 275 260 265 230 Z" fill={`url(#${instance}hairGrad)`} />
+            </g>
           </svg>
 ); }

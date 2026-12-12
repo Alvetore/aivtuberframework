@@ -45,6 +45,18 @@ describe('workspace lifecycle invariants',()=>{
   const next=db.createProfile('Other');db.selectProfile(next.id);engine.profileSelected();expect(engine.state).toMatchObject({state:'paused',sessionId:null,profileId:next.id});
   engine.command('resume');expect(engine.state.sessionId).not.toBe(first);expect(db.sessionDetail(first!).session.endTime).toBeTruthy();
  });
+ it('keeps expressions through pause and clears broadcast options on stop or profile change',()=>{
+   const {engine}=setup();
+   expect(engine.state.expressions).toBeFalsy();
+   engine.setExpressions(true);engine.setCaptions(false);
+   engine.command('start');engine.command('pause');
+   expect(engine.state).toMatchObject({expressions:true,captions:false});
+   engine.command('resume');engine.command('stop');
+   expect(engine.state).toMatchObject({expressions:false,captions:false});
+   engine.setCaptions(true);engine.setExpressions(true);
+   engine.beforeProfileSelect();
+   expect(engine.state).toMatchObject({expressions:false,captions:false});
+ });
  it('source loss pauses without automatic resumption',()=>{
   const {engine}=setup();engine.command('start');engine.sourceLost('player_lost');expect(engine.state).toMatchObject({state:'paused',reason:'player_lost'});
  });

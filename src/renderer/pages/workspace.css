@@ -33,6 +33,7 @@ button.text-button{padding:4px 0;border:0;background:transparent;color:#c5a5ed;f
 .connection-cards .hint{display:block;font-size:11px;margin-bottom:0;overflow-wrap:anywhere}
 .live-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(240px,1fr);gap:20px;align-items:start}
 .live-side{display:grid;gap:20px;min-width:0}
+.avatar-options{display:flex;flex-wrap:wrap;gap:6px 16px;margin:-4px 0 12px}
 .live-avatar-preview{height:300px;position:relative;overflow:hidden;display:grid;place-items:center;border-radius:9px;background:radial-gradient(ellipse at center,#28213c,#17151e);min-width:0}
 .live-avatar-preview>div{max-width:100%}
 .live-avatar-preview canvas{max-width:100%}

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { I18nProvider, useI18n } from './i18n';
 import { Sidebar } from './components/Sidebar';
-import { AvatarOverlay, AvatarPreview } from './components/AvatarOverlay';
+import { AvatarOverlay } from './components/AvatarOverlay';
 import { CharacterForm } from './forms/CharacterForm';
 import { BehaviorForm } from './forms/BehaviorForm';
 import { TtsForm } from './forms/TtsForm';
@@ -58,7 +58,7 @@ function AppMain(){
       {guidedSection.current && <div className="guide-back"><button type="button" className="text-button" onClick={()=>navigate('live')}>{en?'← Return to setup':'← К мастеру настройки'}</button></div>}
       {workspace.connection!=='open'&&<p className="connection-banner" role="alert">{en?'Connection lost. Audio stopped; resume the host explicitly after reconnecting.':'Связь потеряна. Звук остановлен; после подключения продолжите эфир вручную.'}</p>}
       {tab!=='live'&&workspace.error&&<p className="inline-error" role="alert">{workspace.error}</p>}
-      <div hidden={tab!=='live'}><LivePage visible={tab==='live'} playerReady={workspace.playerReady} onLive={workspace.live} snapshot={s} connected={workspace.connection==='open'} busy={workspace.busy} error={workspace.error} onCommand={workspace.command} onTest={workspace.test} onNavigate={navigate} avatarPreview={s.settings.avatarMode === 'internal' ? <AvatarPreview settings={s.settings} mouthOpen={workspace.mouthOpen} onState={workspace.avatarState}/> : null}/></div>
+      <div hidden={tab!=='live'}><LivePage visible={tab==='live'} playerReady={workspace.playerReady} onLive={workspace.live} snapshot={s} connected={workspace.connection==='open'} busy={workspace.busy} error={workspace.error} onCommand={workspace.command} onTest={workspace.test} onNavigate={navigate} mouthOpen={workspace.mouthOpen} onAvatarState={workspace.avatarState}/></div>
       {tab==='character'&&<><Profiles snapshot={s} onChanged={workspace.refresh}/><div className="settings-grid"><article className="settings-card"><h3>{en?'Personality':'Личность и стиль'}</h3><CharacterForm {...formProps}/></article><article className="settings-card"><h3>{en?'Behaviour':'Поведение в эфире'}</h3><BehaviorForm {...formProps}/></article></div></>}
       {tab==='tts'&&<article className="settings-card"><TtsForm {...formProps} runtimeState={s.runtime.state}/></article>}
       {tab==='avatar'&&<article className="settings-card"><AvatarForm {...formProps} runtimeState={s.runtime.state}/></article>}

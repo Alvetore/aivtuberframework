@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { FeedMessage, Operation, RuntimeCommand, Snapshot } from '../../shared/product';
-import { liveCaption, selectableMessage, twitchChannelKey } from '../../shared/product';
+import { useEffect, useRef, useState } from 'react';
+import type { Expression, FeedMessage, LiveAction, Operation, RuntimeCommand, Snapshot } from '../../shared/product';
+import { livePresentation, quietPresentation, selectableMessage, twitchChannelKey } from '../../shared/product';
 import { liveBlocker, modelConfigured } from '../../shared/readiness';
 import { Hotkeys } from '../components/Hotkeys';
-import { AvatarPreview } from '../components/AvatarOverlay';
+import { AvatarPreview, type AvatarState } from '../components/AvatarOverlay';
 import { createDemo, demoAction } from './demo';
+import { animateMouth, textMotion } from '../lip-sync';
 import { ViewerMemory } from './ViewerMemory';
 import { LiveReport } from './LiveReport';
 import { StatusCards } from '../components/StatusCards';
@@ -17,9 +18,10 @@ export interface LivePageProps {
   snapshot: Snapshot; connected: boolean; busy: boolean; error: string;
   onCommand: (command: RuntimeCommand) => Promise<void>;
   playerReady?: boolean; visible?: boolean;
-  onLive?: (action: 'topic'|'selection'|'captions'|'follow-ups'|'smart-selection',body: object)=>Promise<void>;
+  onLive?: (action: LiveAction,body: object)=>Promise<void>;
   onTest: (text: string, voice: boolean) => Promise<{operationId: string}>;
-  avatarPreview?: ReactNode;
+  mouthOpen?: number;
+  onAvatarState?: (state: AvatarState, error?:string)=>void;
   onNavigate: (section: string, guided?:boolean) => void;
 }
 
@@ -108,6 +110,17 @@ function Topic({value,onSave,busy}:{value:string;onSave:(topic:string)=>Promise<
   </form>;
 }
 
+function DemoAvatar({settings, expression, text}: {settings:Snapshot['settings']; expression:Expression; text?:string}) {
+  const [mouth,setMouth] = useState(0);
+  useEffect(() => {
+    if (!text) return;
+    const motion = textMotion(text);
+    motion.seek();
+    return animateMouth(motion.sample, setMouth);
+  }, [text]);
+  return <AvatarPreview settings={settings} expression={expression} mouthOpen={text ? mouth : 0}/>;
+}
+
 export function LivePage(props:LivePageProps) {
   const c=useWorkspaceCopy();
   const en=c('ru','en')==='en';
@@ -138,7 +151,7 @@ export function LivePage(props:LivePageProps) {
   const pending=operations.find(op=>op.id===queue.operationId)??operations.find(op=>op.outcome==='pending');
   const chosen=operations.find(op=>op.id===runtime.selectedId);
   const selected=operations.find(op=>op.id===selectedId);
-  const caption=liveCaption(s,queue.operationId);
+  const {text:caption, expression}=demo || props.connected ? livePresentation(s,queue.operationId) : quietPresentation;
   const cooldown=runtime.cooldownUntil<=clock.server?0:Math.max(0, Math.ceil((runtime.cooldownUntil-(clock.server+now-clock.local))/1000));
 
   useEffect(()=>{
@@ -186,10 +199,10 @@ export function LivePage(props:LivePageProps) {
     if(demo)setSample(demoAction(s,'choose',en,id));
     else void props.onLive?.('selection',{id:id??null}).catch(()=>{});
   }
-  function toggleCaptions(){
-    const enabled=!runtime.captions;
-    if(demo)setSample({...s,runtime:{...runtime,captions:enabled}});
-    else void props.onLive?.('captions',{enabled}).catch(()=>{});
+  function toggleAvatar(option: 'captions'|'expressions'){
+    const enabled=!runtime[option];
+    if(demo)setSample({...s,runtime:{...runtime,[option]:enabled}});
+    else void props.onLive?.(option,{enabled}).catch(()=>{});
   }
   function jumpToTest(){
     changePage('setup');
@@ -269,11 +282,16 @@ export function LivePage(props:LivePageProps) {
         <div className="live-side">
           <article className="workspace-panel avatar-panel">
             <div className="panel-heading"><h3>{c('Аватар','Avatar')}</h3>
-              {settings.avatarMode==='internal'&&<label className="inline-check"><input type="checkbox" checked={!!runtime.captions} disabled={!enabled} onChange={toggleCaptions}/>{c('Субтитры OBS','OBS captions')}</label>}
               {!demo&&<button type="button" className="text-button" onClick={()=>props.onNavigate('avatar')}>{c('Настроить','Configure')}</button>}
             </div>
+            {settings.avatarMode==='internal' && <div className="avatar-options">
+              <label className="inline-check"><input type="checkbox" data-action="expressions" checked={!!runtime.expressions} disabled={!enabled} onChange={()=>toggleAvatar('expressions')}/>{c('Мимика','Expressions')}</label>
+              <label className="inline-check"><input type="checkbox" data-action="captions" checked={!!runtime.captions} disabled={!enabled} onChange={()=>toggleAvatar('captions')}/>{c('Субтитры OBS','OBS captions')}</label>
+            </div>}
             <div className="live-avatar-preview">
-              {demo?<AvatarPreview settings={settings} mouthOpen={queue.state==='speaking' ? 0.55 : 0}/>:props.avatarPreview??<div className="workspace-empty">{settings.avatarMode==='vtube-studio'?c('Аватар в VTube Studio','Avatar in VTube Studio'):c('Можно работать только с голосом или выбрать аватар.','Use voice only or select an avatar.')}</div>}
+              {demo ? <DemoAvatar settings={settings} expression={expression} text={queue.text}/> :
+                settings.avatarMode==='internal' ? <AvatarPreview settings={settings} expression={expression}
+                  mouthOpen={props.mouthOpen} onState={props.onAvatarState}/> : <div className="workspace-empty">{settings.avatarMode==='vtube-studio'?c('Аватар в VTube Studio','Avatar in VTube Studio'):c('Можно работать только с голосом или выбрать аватар.','Use voice only or select an avatar.')}</div>}
               {caption&&<div className="broadcast-caption">{caption}</div>}
             </div>
           </article>

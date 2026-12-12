@@ -10,7 +10,7 @@ import { AppDatabase } from './database.js';
 import { OpenAICompatibleProvider } from './llm.js';
 import { TwitchConnector } from './twitch.js';
 import { ConversationEngine } from './conversation.js';
-import { liveCaption, twitchChannelKey } from '../shared/product.js';
+import { livePresentation, PresentationSchema, quietPresentation, twitchChannelKey } from '../shared/product.js';
 import { modelConfigured, isLocalModel } from '../shared/readiness.js';
 import { TtsQueue } from './tts.js';
 import { Secrets, persistInElectron } from './secrets.js';
@@ -90,12 +90,12 @@ function effectiveSettings(): Settings & SecretValues { return secrets.effective
 function maskedSettings(): Settings { return PublicSettingsSchema.parse(secrets.publicSettings(settings)) as Settings; }
 
 const publish = (type: string, payload: unknown, validated = false) => {
-  const schema={snapshot:SnapshotSchema,workspace:WorkspacePayloadSchema,checks:ConnectionCheckSchema,settings:PublicSettingsSchema,status:StatusSchema,queue:QueueSchema,log:LogSchema,profiles:ProfileSchema.array(),response:z.object({text:z.string(),operationId:z.string().optional()}),lipsync:z.object({value:z.number().min(0).max(1)}),tts_speak:z.object({id:z.string(),text:z.string(),engine:z.enum(['webspeech','silero','openai','elevenlabs']),audio:z.string().optional(),mime:z.string().optional(),voice:z.string().optional(),language:z.string().optional(),volume:z.number().optional(),outputDeviceId:z.string().optional()}),tts_cancel:z.object({}),tts_start:z.object({text:z.string(),engine:z.string()}),tts_end:z.object({}),avatar_state:z.object({state:z.enum(['loading','loaded','error']),error:z.string().optional()})}[type];
+  const schema={caption:PresentationSchema,snapshot:SnapshotSchema,workspace:WorkspacePayloadSchema,checks:ConnectionCheckSchema,settings:PublicSettingsSchema,status:StatusSchema,queue:QueueSchema,log:LogSchema,profiles:ProfileSchema.array(),response:z.object({text:z.string(),operationId:z.string().optional()}),lipsync:z.object({value:z.number().min(0).max(1)}),tts_speak:z.object({id:z.string(),text:z.string(),engine:z.enum(['webspeech','silero','openai','elevenlabs']),audio:z.string().optional(),mime:z.string().optional(),voice:z.string().optional(),language:z.string().optional(),volume:z.number().optional(),outputDeviceId:z.string().optional()}),tts_cancel:z.object({}),tts_start:z.object({text:z.string(),engine:z.string()}),tts_end:z.object({}),avatar_state:z.object({state:z.enum(['loading','loaded','error']),error:z.string().optional()})}[type];
   if(schema&&!validated)payload=schema.parse(payload);
   const data = JSON.stringify({ type, payload,serverInstanceId,seq:++seq });
   for (const client of clients) {
     if(type==='tts_speak' && client!==player) continue;
-    // The OBS overlay only needs settings/lipsync; keep the large workspace payload for the main window.
+    // The overlay gets a compact caption and expression event instead of workspace updates.
     if(type==='workspace' && client!==player) continue;
     if (client.readyState === 1) client.send(data);
   }
@@ -121,7 +121,7 @@ const tts = new TtsQueue({ bus, publish, getSettings: () => effectiveSettings(),
 function snapshot():Snapshot {return SnapshotSchema.parse({serverInstanceId,seq,serverTime:Date.now(),settings:maskedSettings(),status:status(),runtime:engine.state,profiles:db.listProfiles(),feed:db.profileFeed(db.activeProfileId()),operations:db.profileOperations(db.activeProfileId(),100,[engine.activeOperationId,tts.snapshot.operationId,engine.state.selectedId]),queue:tts.snapshot,logs,checks:{llm:llmCheck}}) as Snapshot;}
 function workspaceState():WorkspacePayload {return {runtime:engine.state,profiles:db.listProfiles(),feed:db.profileFeed(db.activeProfileId()),operations:db.profileOperations(db.activeProfileId(),100,[engine.activeOperationId,tts.snapshot.operationId,engine.state.selectedId]),checks:{llm:llmCheck}};}
 let workspaceScheduled=false;
-let caption = '';
+let presentation = quietPresentation;
 function scheduleWorkspace(){
   if (workspaceScheduled) return;
   workspaceScheduled = true;
@@ -129,8 +129,11 @@ function scheduleWorkspace(){
     workspaceScheduled = false;
     const state = workspaceState();
     publish('workspace',state);
-    const next = liveCaption(state,tts.snapshot.operationId);
-    if (next !== caption) { caption = next; publish('caption', {text:caption}); }
+    const next = livePresentation(state,tts.snapshot.operationId);
+    if (next.text !== presentation.text || next.expression !== presentation.expression) {
+      presentation = next;
+      publish('caption', next);
+    }
   });
 }
 function publishChecks(){publish('checks',llmCheck);}
@@ -211,6 +214,10 @@ app.put('/api/live/smart-selection', async request => {
 });
 app.put('/api/live/follow-ups', async request => {
   engine.setFollowUps(z.object({enabled:z.boolean()}).strict().parse(request.body).enabled);
+  return engine.state;
+});
+app.put('/api/live/expressions', async request => {
+  engine.setExpressions(z.object({enabled:z.boolean()}).strict().parse(request.body).enabled);
   return engine.state;
 });
 app.put('/api/live/captions', async request => {
@@ -423,7 +430,14 @@ app.get('/ws', { websocket: true }, (socket) => {
     }
   };
   socket.on('message', handler);
-  socket.on('close', () => {clients.delete(socket);if(player===socket){player=null;engine.sourceLost('player_lost');tts.cancel();}});
+  socket.on('close', () => {
+    clients.delete(socket);
+    if (player !== socket) return;
+    player = null;
+    engine.sourceLost('player_lost');
+    tts.cancel();
+    bus.emit('LIPSYNC_UPDATE',{value:0});
+  });
 });
 
 app.addHook('preClose', async () => {

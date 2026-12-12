@@ -14,6 +14,7 @@ export function pickProfileSettings(settings: Settings): ProfileSettings { retur
 
 export const RuntimeCommandSchema = z.enum(['start','pause','resume','stop','interrupt','mute','unmute']);
 export type RuntimeCommand = z.infer<typeof RuntimeCommandSchema>;
+export type LiveAction = 'topic'|'selection'|'captions'|'expressions'|'follow-ups'|'smart-selection';
 export const viewerNoteLimit = 200;
 export interface ViewerEntry {
   username: string;
@@ -25,7 +26,7 @@ export function twitchChannelKey(channel: string) {
   return channel.trim().replace(/^#/, '').toLowerCase();
 }
 
-export interface RuntimeState { state: 'stopped'|'running'|'paused'; muted: boolean; reason?: string; sessionId: number|null; profileId: string; cooldownUntil: number; topic?: string; selectedId?: string; followUps?: boolean; smartSelection?: boolean; autoPick?: { questions: number; viewers: number }; lastSessionId?: number; captions?: boolean; }
+export interface RuntimeState { state: 'stopped'|'running'|'paused'; muted: boolean; reason?: string; sessionId: number|null; profileId: string; cooldownUntil: number; topic?: string; selectedId?: string; followUps?: boolean; smartSelection?: boolean; autoPick?: { questions: number; viewers: number }; lastSessionId?: number; captions?: boolean; expressions?: boolean; }
 export const OperationSchema = z.object({
   id: z.string(), messageId: z.string().optional(), replyId: z.string().optional(), author: z.string(), prompt: z.string(), text: z.string().optional(),
   trigger: z.enum(['message','idle','manual','follow_up','automatic']).optional(), groupSize: z.number().int().positive().optional(), priorReason: z.string().optional(),
@@ -49,19 +50,37 @@ export interface SessionSummary { id: number; profileId: string|null; profileNam
 export interface SessionReport { received: number; replies: number; skipped: number; manual: number; failed: number; interrupted: number; }
 export interface SessionDetail { session: SessionSummary; messages: FeedMessage[]; operations: Operation[]; }
 export interface PageResult<T> { items: T[]; total: number; offset: number; limit: number; }
-// Only a confirmed live playback may enter OBS. Never show a test or a pending synthesis.
-export function liveCaption({runtime,operations}:Pick<Snapshot,'runtime'|'operations'>, id?:string) {
-  if (!id || !runtime.captions || runtime.muted || runtime.state !== 'running' || runtime.sessionId === null) return '';
+export const ExpressionSchema = z.enum(['neutral','smile','curious','surprised']);
+export type Expression = z.infer<typeof ExpressionSchema>;
+export const PresentationSchema = z.object({text: z.string(), expression: ExpressionSchema});
+export type Presentation = z.infer<typeof PresentationSchema>;
+export const quietPresentation: Presentation = {text:'', expression:'neutral'};
+
+export function expressionFor(text: string): Expression {
+  const end = text.trim().slice(-240).replace(/["'»”’]+$/u, '').trimEnd();
+  if (/[🙂😊😄😁😂🥰😍❤💜💕😆]️?[.!]*$/u.test(end)) return 'smile';
+  if (/[?？][?!？！]*$/u.test(end)) return 'curious';
+  if (/[😮😯😲🤯]|(?:^|\s)(?:вау|ого|wow|whoa)(?=[!！, .]|$)/iu.test(end)) return 'surprised';
+  // Exclamation alone can also mean distress. Prefer explicit positive cues.
+  if (/(?:^|[.!?…]\s+)(?:привет|спасибо|ура|класс|отлично|здорово|hi|hello|thanks|thank you|yay|great)(?=[,.!！…]|$)/iu.test(end)) return 'smile';
+  return 'neutral';
+}
+
+// Both windows follow the same confirmed live playback. Captions and facial cues are independent.
+export function livePresentation({runtime,operations}: Pick<Snapshot,'runtime'|'operations'>, id?: string): Presentation {
+  if (!id || runtime.muted || runtime.state !== 'running' || runtime.sessionId === null ||
+      (!runtime.captions && !runtime.expressions)) return quietPresentation;
   const op = operations.find(o=>o.id===id);
-  return op?.source==='twitch' && op.sessionId===runtime.sessionId && op.profileId===runtime.profileId &&
-    op.outcome==='pending' && op.stage==='speaking' ? op.text ?? '' : '';
+  if (!op?.text || op.source!=='twitch' || op.sessionId!==runtime.sessionId || op.profileId!==runtime.profileId ||
+      op.outcome!=='pending' || op.stage!=='speaking') return quietPresentation;
+  return {text:runtime.captions ? op.text : '', expression:runtime.expressions ? expressionFor(op.text) : 'neutral'};
 }
 
 export interface ProductEvent { type: string; payload: unknown; serverInstanceId: string; seq: number; }
 
 export const PublicSettingsSchema=SettingsSchema.refine(s=>['twitchOauthToken','llmApiKey','openaiTtsApiKey','elevenlabsApiKey'].every(key=>{const value=s[key as keyof typeof s];return value===undefined||value===''||value==='***';}),'Public settings must not contain credentials');
 export const StatusSchema=z.object({twitch:z.enum(['connected','disconnected']),llm:z.enum(['ready','unconfigured']),tts:z.enum(['speaking','idle','disabled']),avatar:z.enum(['connected','disabled','disconnected'])});
-export const RuntimeStateSchema=z.object({state:z.enum(['stopped','running','paused']),muted:z.boolean(),reason:z.string().optional(),sessionId:z.number().nullable(),profileId:z.string(),cooldownUntil:z.number(),topic:z.string().optional(),selectedId:z.string().optional(),followUps:z.boolean().optional(),smartSelection:z.boolean().optional(),autoPick:z.object({questions:z.number().int().positive(),viewers:z.number().int().positive()}).optional(),lastSessionId:z.number().optional(),captions:z.boolean().optional()});
+export const RuntimeStateSchema=z.object({state:z.enum(['stopped','running','paused']),muted:z.boolean(),reason:z.string().optional(),sessionId:z.number().nullable(),profileId:z.string(),cooldownUntil:z.number(),topic:z.string().optional(),selectedId:z.string().optional(),followUps:z.boolean().optional(),smartSelection:z.boolean().optional(),autoPick:z.object({questions:z.number().int().positive(),viewers:z.number().int().positive()}).optional(),lastSessionId:z.number().optional(),captions:z.boolean().optional(),expressions:z.boolean().optional()});
 export const QueueSchema=z.object({state:z.enum(['speaking','idle']),pending:z.number().int().min(0),text:z.string().optional(),operationId:z.string().optional()});
 export const LogSchema=z.object({id:z.string(),time:z.string(),level:z.enum(['info','error']),source:z.string(),message:z.string()});
 export const FeedSchema=z.object({id:z.string(),username:z.string(),message:z.string(),timestamp:z.string(),isBotResponse:z.boolean(),source:z.enum(['twitch','test','legacy']),profileId:z.string().optional(),sessionId:z.number().nullable().optional(),replyToId:z.string().optional(),operationId:z.string().optional()});

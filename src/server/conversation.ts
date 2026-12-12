@@ -99,12 +99,14 @@ export class ConversationEngine {
     this.runtime.sessionId = this.db.currentSessionId = null;
     this.runtime.topic = undefined;
     this.runtime.captions = false;
+    this.runtime.expressions = false;
     this.runtime.followUps = false;
     this.runtime.smartSelection = false;
     this.recent = [];
     this.db.messageCountInSession = 0;
   }
   setTopic(topic: string) { this.runtime.topic = topic.trim(); this.changed(); }
+  setExpressions(enabled: boolean) { this.runtime.expressions = enabled; this.changed(); }
   setCaptions(enabled: boolean) { this.runtime.captions = enabled; this.changed(); }
 
   setSmartSelection(enabled: boolean) {

@@ -24,7 +24,7 @@ export function createDemo(en: boolean, now = Date.now()): Snapshot {
     settings:{...defaultSettings, characterName:name,avatarMode:'internal',twitchChannel:'ayame_demo'},
     status:{twitch:'connected', avatar:'connected',llm:'ready',tts:'idle'},
     checks:{llm:{state:'unconfigured'}},queue:{state:'idle',pending:0},
-    runtime:{state:'running',sessionId:1,profileId:'demo',cooldownUntil:0,muted:false,captions:true,
+    runtime:{state:'running',sessionId:1,profileId:'demo',cooldownUntil:0,muted:false,captions:true,expressions:true,
       topic:en?'Building a lighthouse in Minecraft':'Строим маяк в Minecraft'},
   }, 'sample-0',en);
 }
@@ -33,9 +33,9 @@ function reply(s:Snapshot,id:string,en:boolean): Snapshot {
   const op = s.operations.find(item=>item.id===id);
   if (!op || op.outcome!=='skipped') return s;
   const text = id==='sample-0'
-    ? en?'We can see the whole bay from this cliff!':'С этого утёса видно всю бухту. А ночью мы найдём дорогу домой!'
+    ? en?'We can see the whole bay from this cliff! 😊':'С этого утёса видно всю бухту. А ночью мы найдём дорогу домой! 😊'
     : id==='sample-1'
-      ? en?'Amber glass! A little sun in the tower.':'Я за янтарное стекло. Пусть маяк светит как маленькое солнце!'
+      ? en?'Wow, amber glass would look like a little sun in the tower!':'Ого, а если взять янтарное стекло? Пусть маяк светит как маленькое солнце!'
       : en?'How about a pier for the boats?':'Давайте построим на берегу причал. Кто за?';
   const speaking = !s.runtime.muted;
   const replyId = 'answer-'+id;

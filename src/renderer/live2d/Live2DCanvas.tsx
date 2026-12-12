@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import type { Application } from 'pixi.js';
-import type { Live2DModel as Live2DModelInstance } from 'pixi-live2d-display/cubism4';
+import type { Expression } from '../../shared/product';
+import { bindFace } from './face';
+import type { Cubism4InternalModel, Live2DModel as Live2DModelInstance } from 'pixi-live2d-display/cubism4';
 import { avatarLayout } from './layout';
 import { useCopy } from '../i18n/useCopy';
 
@@ -8,6 +10,7 @@ interface Props {
   modelPath?: string;
   scale?: number;
   mouthOpen: number;
+  expression?: Expression;
   offsetX?: number;
   offsetY?: number;
   onState?: (state: 'loading' | 'loaded' | 'error', error?: string) => void;
@@ -20,7 +23,7 @@ function getModelAssetUrl(fullPath: string): string {
   return `/api/avatar/model/${encodeURIComponent(filename)}`;
 }
 
-export function Live2DCanvas({ modelPath, scale = 1.0, mouthOpen, offsetX = 0, offsetY = 0, onState, clean = false }: Props) {
+export function Live2DCanvas({ modelPath, scale = 1.0, mouthOpen, expression = 'neutral', offsetX = 0, offsetY = 0, onState, clean = false }: Props) {
   const c=useCopy();
   const copyRef=useRef(c); copyRef.current=c;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -30,6 +33,7 @@ export function Live2DCanvas({ modelPath, scale = 1.0, mouthOpen, offsetX = 0, o
   const layoutRef = useRef({ scale, offsetX, offsetY });
   layoutRef.current = { scale, offsetX, offsetY };
   const onStateRef = useRef(onState); onStateRef.current = onState;
+  const expressionRef = useRef(expression); expressionRef.current = expression;
   const mouthRef = useRef(mouthOpen); mouthRef.current = mouthOpen;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,23 +63,6 @@ export function Live2DCanvas({ modelPath, scale = 1.0, mouthOpen, offsetX = 0, o
   useEffect(() => {
     updateLayout();
   }, [scale, offsetX, offsetY, updateLayout]);
-
-  // Update mouthOpen parameter on live model
-  useEffect(() => {
-    const model = modelRef.current;
-    if (!model?.internalModel?.coreModel) return;
-    try {
-      const core = model.internalModel.coreModel as any;
-      const paramIndex = core.getParameterIndex?.('ParamMouthOpenY') ?? -1;
-      if (paramIndex >= 0) {
-        core.setParameterValueByIndex?.(paramIndex, Math.max(0, Math.min(1, mouthOpen)));
-      } else if (core.setParameterValueById) {
-        core.setParameterValueById('ParamMouthOpenY', Math.max(0, Math.min(1, mouthOpen)));
-      }
-    } catch {
-      // ignore lipsync update errors
-    }
-  }, [mouthOpen]);
 
   // Load and mount Live2D model
   useEffect(() => {
@@ -133,9 +120,9 @@ export function Live2DCanvas({ modelPath, scale = 1.0, mouthOpen, offsetX = 0, o
         modelRef.current = model;
         naturalSize.current = { width: model.width, height: model.height };
         app.stage.addChild(model);
-        // Motion evaluation can overwrite mouth values; write after its update.
-        model.internalModel?.on?.('beforeModelUpdate', () => {
-          (model.internalModel.coreModel as any)?.setParameterValueById?.('ParamMouthOpenY', Math.max(0, Math.min(1, mouthRef.current)));
+        const updateFace = bindFace((model.internalModel as Cubism4InternalModel).coreModel);
+        model.internalModel.on('beforeModelUpdate', () => {
+          updateFace(mouthRef.current, expressionRef.current, performance.now());
         });
 
         updateLayout();

@@ -175,6 +175,14 @@ LLM and OpenAI Audio keys are tied to the protocol, host and port of each servic
 
 ## The studio workflow
 
+### Facial expressions and lip sync in 0.5.0 (in development)
+
+- Select **Try demo** on the **Live** tab. The first reply shows a smile. Choose the question about glass or the next build, then select **Finish line** to see surprise or curiosity. The silent demo runs without Twitch or API keys.
+- Under **Avatar**, choose **In-app avatar**. The four buttons below the model change the preview only. Trying an expression leaves your settings and the OBS window untouched.
+- Enable **Expressions** on the desk for the current session. **OBS captions** has its own switch. The avatar reacts when playback starts and returns to neutral on pause or interruption. Ending the session switches expressions off.
+- Local rules use words, punctuation and emoji in the reply. They can misread the tone, but require no extra model calls. Live2D reactions depend on the parameters the model supports. VTube Studio receives only the mouth opening level.
+- For Silero, OpenAI and ElevenLabs, lip sync follows the volume of the playing audio. System voices use word boundary events and estimated sound durations. If audio analysis or word boundaries are unavailable, the studio estimates timing from the text alone.
+
 ### Auto pick questions in 0.4.0
 
 Enable **Auto pick questions** on the desk before or during a live session. It is off by default.

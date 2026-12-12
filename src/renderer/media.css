@@ -1,5 +1,13 @@
 .avatar-preview{position:relative;width:100%;height:100%;min-height:140px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:inherit}
 .vector-avatar{height:95%;max-height:600px;aspect-ratio:400/550;transform-origin:center;transition:transform .08s ease-out;flex-shrink:0}
+.avatar-head{transform-origin:200px 355px}
+.avatar-eyes{transform-origin:200px 250px}
+.avatar-head,.avatar-eyes,.avatar-brow{transition:transform .22s ease-out}
+.avatar-mouth{transition:d .06s linear}
+@media (prefers-reduced-motion:reduce){.avatar-head,.avatar-eyes,.avatar-brow,.avatar-mouth{transition:none}.avatar-head{transform:none!important}}
+.media-row.expression-picker{margin-top:10px;gap:6px}
+.expression-picker button{font-size:12px;padding:7px 10px}
+.expression-picker button[aria-pressed=true]{background:#50376f;color:#f5eaff;border-color:#a983dc}
 .broadcast-caption{position:absolute;z-index:5;bottom:5%;left:5%;right:5%;text-align:center;overflow-wrap:anywhere;white-space:pre-wrap;max-height:88%;overflow:hidden;border-radius:.5em;background:#100e18dc;color:white;padding:.35em .6em;font-size:clamp(14px,4vmin,36px);line-height:1.35;pointer-events:none}
 .avatar-overlay{position:relative;width:100vw;height:100vh;overflow:hidden;background:transparent;display:flex;flex-direction:column}
 .avatar-overlay .avatar-preview{flex:1;min-height:0;border-radius:0}

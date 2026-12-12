@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { ExpressionSchema, type Expression } from '../../shared/product';
 import type { Settings } from '../../shared/types';
 import { AvatarFormSchema, type AvatarFormData } from './schemas';
 import { FormShell, Field, Select, Checkbox } from './FormShell';
@@ -22,6 +23,11 @@ export function AvatarForm({initial,onSave,saving,notice,runtimeState='stopped'}
   const [result,setResult]=useState('');
   const [previewState,setPreviewState]=useState('loading');
   const [mouth,setMouth]=useState(0);
+  const [expression,setExpression]=useState<Expression>('neutral');
+  const faces:Record<Expression,string> = {
+    neutral:c('Спокойно','Neutral'), smile:c('Улыбка','Smile'),
+    curious:c('Интерес','Curious'), surprised:c('Удивление','Surprised'),
+  };
   const lipTimer=useRef<ReturnType<typeof setInterval>>();
   const browserWindow=useRef<Window|null>(null);
   const values=form.watch();
@@ -58,7 +64,13 @@ export function AvatarForm({initial,onSave,saving,notice,runtimeState='stopped'}
   return <FormShell form={form} draft={draft} onSave={form.handleSubmit(draft.submit(onSave))} saving={saving} notice={notice}>
     <Select form={form} name="avatarMode" label={c('Способ отображения','Avatar display')} options={[{value:'disabled',label:c('Без аватара','No avatar')},{value:'internal',label:c('Аватар в приложении · Live2D или SVG','In-app avatar · Live2D or SVG')},{value:'vtube-studio',label:'VTube Studio'}]}/>
     {values.avatarMode==='internal'&&<>
-      <div className="media-preview"><AvatarPreview settings={previewSettings} mouthOpen={mouth} onState={(state,message)=>{setPreviewState(state);if(message)setError(message);}}/></div>
+      <div className="media-preview"><AvatarPreview settings={previewSettings} expression={expression} mouthOpen={mouth} onState={(state,message)=>{setPreviewState(state);if(message)setError(message);}}/></div>
+      <div className="media-row expression-picker" role="group" aria-label={c('Предпросмотр мимики','Expression preview')}>
+        {ExpressionSchema.options.map(face=><button type="button" className="secondary" key={face} data-face={face}
+          aria-pressed={expression===face} onClick={()=>setExpression(face)}>{faces[face]}</button>)}
+      </div>
+      <p className="media-hint">{c('Кнопки меняют только предпросмотр. Для эфира включите «Мимика» на пульте. Реакции Live2D зависят от параметров модели.',
+        'Buttons affect only this preview. Enable Expressions on the desk for live reactions. Live2D support depends on the model parameters.')}</p>
       <p className="media-hint" role="status">{previewState==='loaded'?(initial.live2dModelPath?c('Live2D загружена.','Live2D loaded.'):c('Отображается встроенный SVG-аватар.','Showing the built-in SVG avatar.')):previewState==='error'?c('Ошибка загрузки модели.','Could not load the model.'):c('Загрузка модели…','Loading model…')}</p>
       <div className="media-row"><button type="button" className="secondary" disabled={busy||saving} onClick={()=>void toggleWindow()}>{windowOpen?c('Закрыть OBS-окно','Close OBS window'):c('Применить и открыть OBS-окно','Apply and open OBS window')}</button><button type="button" className="secondary" disabled={busy||saving||runtimeState==='running'} onClick={()=>void testLip()}>{c('Проверить движение рта','Test lip sync')}</button></div>
       <p className="media-hint">{c('В OBS добавьте «Захват окна» и выберите окно аватара. Звук воспроизводит главное окно приложения; preview и OBS-окно не дублируют речь. Проверка движения рта беззвучная.','Add Window Capture in OBS and select the avatar window. The main app plays audio; preview and OBS windows do not duplicate speech. The lip sync test is silent.')}</p>
