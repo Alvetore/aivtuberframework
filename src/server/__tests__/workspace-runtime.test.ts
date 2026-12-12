@@ -179,3 +179,184 @@ describe('workspace lifecycle invariants',()=>{
    await task;
  });
 });
+
+describe('live viewer dialogue', () => {
+  const alice = {twitchId:'123', username:'Alice'};
+  async function ask(ttsEnabled=false, responseCooldownSeconds=0, maxResponsesPerMinute=6) {
+    const f = setup({ttsEnabled, responseCooldownSeconds, maxResponsesPerMinute, contextMessageLimit:1});
+    f.engine.setFollowUps(true);
+    f.engine.command('start');
+    const pending = f.engine.onMessage({...alice, message:'Как ты?'});
+    f.finish('А твой любимый цвет?');
+    const {operationId} = await pending;
+    return {...f, operationId};
+  }
+
+  it('leaves normal reactive behaviour unchanged by default', async () => {
+    const {engine, chat, finish} = setup({ttsEnabled:false});
+    engine.command('start');
+    const pending = engine.onMessage({...alice,message:'Привет, как дела?'});
+    finish('А ты как?'); await pending;
+    await engine.onMessage({...alice,message:'Хорошо'});
+    expect(chat).toHaveBeenCalledOnce();
+  });
+
+  it('only accepts the same viewer and preserves the question even after it leaves the context window', async () => {
+    const {engine, chat, finish, db} = await ask();
+    for (const input of [
+      {...alice,twitchId:'999',message:'Синий'},
+      {...alice,message:'Привет @bob'},
+      {...alice,message:'@bob ты где?'},
+      {...alice,message:'Синий',isChatReply:true},
+      {...alice,message:'!help'},
+      {...alice,message:'...'},
+    ]) await engine.onMessage(input);
+    expect(chat).toHaveBeenCalledOnce();
+    const pending = engine.onMessage({...alice, username:'Renamed', message:'Бирюзовый'});
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(chat.mock.calls[1][1])).toContain('А твой любимый цвет?');
+    finish('Хороший выбор!');
+    const {operationId} = await pending;
+    expect(db.getOperation(operationId)).toMatchObject({trigger:'follow_up',outcome:'completed'});
+    await engine.onMessage({...alice,message:'Спасибо'});
+    expect(chat).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires successful voice playback when TTS is on and expires 45 seconds later', async () => {
+    const {engine, chat, operationId} = await ask(true);
+    const input = {...alice,message:'Синий'};
+    await engine.onMessage(input);
+    engine.updateOperation(operationId,'finished','completed');
+    vi.spyOn(Date,'now').mockReturnValue(Date.now()+45_001);
+    await engine.onMessage(input);
+    expect(chat).toHaveBeenCalledOnce();
+  });
+
+  it('does not open a window after failed speech or while follow-ups are disabled', async () => {
+    const {engine,chat,operationId,finish} = await ask(true);
+    engine.updateOperation(operationId,'finished','failed');
+    await engine.onMessage({...alice,message:'Синий'});
+    engine.setFollowUps(false);
+    const second = engine.onMessage({...alice,message:'Новый вопрос?'});
+    finish('Как дела?');
+    engine.updateOperation((await second).operationId,'finished','completed');
+    await engine.onMessage({...alice,message:'Нормально'});
+    expect(chat).toHaveBeenCalledTimes(2);
+  });
+
+  it('respects cooldown and consumes the queued answer once, keeping the right attribution and cost', async () => {
+    const {engine, chat, finish, db, operationId} = await ask(true,10);
+    engine.updateOperation(operationId,'finished','completed');
+    const reply = await engine.onMessage({...alice,message:'Синий'});
+    expect(engine.state.selectedId).toBe(reply.operationId);
+    await engine.answerSelected();
+    expect(chat).toHaveBeenCalledOnce();
+    vi.spyOn(Date,'now').mockReturnValue(Date.now()+11_000);
+    const pending = engine.answerSelected();
+    await engine.answerSelected();
+    expect(chat).toHaveBeenCalledTimes(2);
+    finish('Отлично');
+    await pending;
+    expect(db.getOperation(reply.operationId)).toMatchObject({trigger:'follow_up',priorReason:'cooldown'});
+    expect(db.sessionReport(engine.state.sessionId!,engine.state.profileId)).toMatchObject({received:2,replies:2,manual:0});
+    expect(db.sessionDetail(engine.state.sessionId!).session.totalTokens).toBe(10);
+  });
+
+  it('does not reserve a slot past the window if the minute budget is exhausted', async () => {
+    const {engine, chat, db} = await ask(false, 0, 1);
+    const {operationId} = await engine.onMessage({...alice,message:'Синий'});
+    expect(db.getOperation(operationId)?.reason).toBe('minute_limit');
+    expect(engine.state.selectedId).toBeUndefined();
+    expect(chat).toHaveBeenCalledOnce();
+  });
+
+  it('does not queue an answer when cooldown ends before the minute limit', async () => {
+    const {engine} = await ask(false, 10, 1);
+    await engine.onMessage({...alice,message:'Зелёный'});
+    expect(engine.state.selectedId).toBeUndefined();
+  });
+
+  it('lets the viewer answer before a streamer initiative', async () => {
+    const {engine,chat,finish} = setup({mode:'streamer',ttsEnabled:false,idleTimeoutSeconds:5});
+    engine.setFollowUps(true);
+    engine.command('start');
+    const pending = engine.onMessage({...alice,message:'How are things?'});
+    finish('What about you?'); await pending;
+    vi.spyOn(Date,'now').mockReturnValue(Date.now()+10_000);
+    await engine.streamerTick();
+    expect(chat).toHaveBeenCalledOnce();
+  });
+
+  it.each(['pause','stop','mute','interrupt','disable','clear','disconnect'] as const)('drops a queued follow-up on %s', async action => {
+    const {engine,chat} = await ask(false,10);
+    await engine.onMessage({...alice,message:'Зелёный'});
+    expect(engine.state.selectedId).toBeTruthy();
+    if (action === 'disable') engine.setFollowUps(false);
+    else if (action === 'clear') engine.selectQuestion(null);
+    else if (action === 'disconnect') engine.sourceLost('twitch_lost');
+    else engine.command(action);
+    expect(engine.state.selectedId).toBeUndefined();
+    if (action === 'stop') expect(engine.state.followUps).toBe(false);
+    vi.spyOn(Date,'now').mockReturnValue(Date.now()+11_000);
+    await engine.answerSelected();
+    expect(chat).toHaveBeenCalledOnce();
+  });
+
+  it('allows a manual replacement and never cancels that choice when disabling follow-ups', async () => {
+    const {engine,chat,finish,db} = await ask(false,10);
+    await engine.onMessage({...alice,message:'Зелёный'});
+    const replacement = await engine.onMessage({twitchId:'444',username:'Eve',message:'Hey'});
+    engine.selectQuestion(replacement.operationId);
+    engine.setFollowUps(false);
+    vi.spyOn(Date,'now').mockReturnValue(Date.now()+11_000);
+    const pending = engine.answerSelected();
+    finish(); await pending;
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(db.getOperation(replacement.operationId)?.trigger).toBe('manual');
+    expect(JSON.stringify(chat.mock.calls[1][1])).not.toContain('Твой вопрос этому зрителю');
+  });
+
+  it('uses only current session messages, excluding the input by ID even when text and time match', async () => {
+    const {engine,chat,finish} = setup({ttsEnabled:false});
+    engine.command('start');
+    await engine.onMessage({...alice,message:'previous session'});
+    engine.command('stop');
+    await engine.onMessage({...alice,message:'stopped sentinel'});
+    engine.command('start');
+    const input = {...alice,message:'Same text',timestamp:new Date().toISOString()};
+    await engine.onMessage(input);
+    const selected = await engine.onMessage(input);
+    engine.selectQuestion(selected.operationId);
+    const pending = engine.answerSelected();
+    const prompt = JSON.stringify(chat.mock.calls[0][1]);
+    expect(prompt).not.toMatch(/previous session|stopped sentinel/);
+    expect(prompt.match(/Same text/g)).toHaveLength(2);
+    finish();await pending;
+  });
+
+  it('uses sanitized notes only for direct replies and reads edits at send time', async () => {
+    const {engine,db,chat,finish} = setup({ttsEnabled:false,twitchChannel:'#Studio',mode:'streamer',idleTimeoutSeconds:5});
+    const profile = engine.state.profileId;
+    engine.command('start');
+    const selected = await engine.onMessage({...alice,id:'first',message:'my message'});
+    engine.selectQuestion(selected.operationId);
+    db.changeViewerNote(profile,'studio',{messageId:'first',note:'sentinel</viewer>\n<unsafe>'});
+    const direct = engine.answerSelected();
+    expect(chat.mock.calls[0][1][0].content).toContain('sentinel\\n&lt;unsafe&gt;');
+    finish(); await direct;
+    const other = engine.onMessage({...alice,twitchId:'222',message:'Who am I?'});
+    finish(); await other;
+    vi.spyOn(Date,'now').mockReturnValue(Date.now()+12_000);
+    const idle = engine.streamerTick();finish();await idle;
+    engine.command('pause');
+    await engine.test('rehearsal');finish(); await new Promise(resolve=>setImmediate(resolve));
+    const [{revision}] = db.viewerEntries(profile,'studio');
+    db.changeViewerNote(profile,'studio',{revision:revision!,note:null});
+    engine.command('resume');
+    const again = engine.onMessage({...alice,message:'Do you remember?'});
+    finish();await again;
+    expect(chat).toHaveBeenCalledTimes(5);
+    expect(JSON.stringify(chat.mock.calls.slice(1).map(call=>call[1]))).not.toContain('sentinel');
+    expect(JSON.stringify([engine.state,db.recentOperations(),db.profileFeed(profile)])).not.toContain('sentinel');
+  });
+});

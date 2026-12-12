@@ -10,6 +10,7 @@ export interface ChatMessage {
   message: string;
   timestamp: string;
   badges: string[];
+  isChatReply?: boolean;
 }
 
 export interface Settings {

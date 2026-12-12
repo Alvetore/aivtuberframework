@@ -48,6 +48,13 @@ describe('OpenAICompatibleProvider', () => {
     expect(callCount).toBe(1); // Exactly 1 call, no retries!
   });
 
+  it('never sends provider error bodies back to diagnostics', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('private viewer note', {status:400})));
+    const task = provider.chatWithUsage({...defaultSettings, llmApiKey:'fixture'}, []);
+    await expect(task).rejects.toThrow('LLM вернула 400');
+    await expect(task).rejects.not.toThrow('private viewer note');
+  });
+
   it('successfully returns text and token usage', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => {
       return {

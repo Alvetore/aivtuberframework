@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { ChatMessage, Settings } from '../shared/types.js';
 import { defaultSettings } from '../shared/types.js';
 import { secretKeys, type SecretKey, type SecretValues } from '../shared/secrets.js';
-import { ProfileFileSchema, pickProfileSettings, type Profile, type ProfileSettings, type ProfileFile, type Operation, type FeedMessage, type SessionSummary, type SessionDetail, type PageResult } from '../shared/product.js';
+import { twitchChannelKey, type ViewerEntry, ProfileFileSchema, pickProfileSettings, type Profile, type ProfileSettings, type ProfileFile, type Operation, type FeedMessage, type SessionSummary, type SessionDetail, type PageResult } from '../shared/product.js';
 
 export interface ContextOptions { excludeBot?: boolean }
 
@@ -70,6 +70,13 @@ export class AppDatabase {
   private migrateWorkspace() {
     this.db.transaction(() => {
       this.db.exec(`CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY,name TEXT NOT NULL,settings TEXT NOT NULL,created_at TEXT NOT NULL,legacy_context INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS viewer_notes (
+          profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+          channel TEXT NOT NULL,
+          viewer_id INTEGER NOT NULL REFERENCES viewers(id) ON DELETE CASCADE,
+          username TEXT NOT NULL, note TEXT NOT NULL, revision TEXT NOT NULL UNIQUE,
+          PRIMARY KEY (profile_id, channel, viewer_id)
+        );
         CREATE TABLE IF NOT EXISTS workspace_state (key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS message_context (message_id TEXT PRIMARY KEY,profile_id TEXT NOT NULL,session_id INTEGER,source TEXT NOT NULL,reply_to_id TEXT,operation_id TEXT);
         CREATE INDEX IF NOT EXISTS idx_message_context_profile ON message_context(profile_id,source);
@@ -80,6 +87,7 @@ export class AppDatabase {
         CREATE INDEX IF NOT EXISTS idx_operations_outcome ON operations(json_extract(data,'$.outcome'));`);
       const columns = this.db.prepare('PRAGMA table_info(sessions)').all() as {name:string}[];
       if (!columns.some(c => c.name === 'profile_id')) this.db.exec('ALTER TABLE sessions ADD COLUMN profile_id TEXT');
+      if (!columns.some(c => c.name === 'twitch_channel')) this.db.exec('ALTER TABLE sessions ADD COLUMN twitch_channel TEXT');
       if (!columns.some(c => c.name === 'legacy')) this.db.exec('ALTER TABLE sessions ADD COLUMN legacy INTEGER NOT NULL DEFAULT 1');
       if (!(this.db.prepare('SELECT id FROM profiles LIMIT 1').get())) {
         const profile = this.createProfile(this.getSettings().characterName);
@@ -149,11 +157,16 @@ export class AppDatabase {
   tagMessage(id:string,meta:{profileId:string;sessionId:number|null;source:'twitch'|'test';replyToId?:string;operationId?:string}): void {
     this.db.prepare('INSERT OR REPLACE INTO message_context VALUES (?,?,?,?,?,?)').run(id,meta.profileId,meta.sessionId,meta.source,meta.replyToId??null,meta.operationId??null);
   }
-  scopedContext(limit:number,profileId:string,source:'twitch'|'test',sessionId:number|null): ChatRecord[] {
-    const legacy = source==='twitch' && Boolean((this.db.prepare('SELECT legacy_context FROM profiles WHERE id=?').get(profileId) as {legacy_context:number})?.legacy_context);
-    const rows=this.db.prepare(`SELECT m.username,m.message,m.timestamp,m.is_bot_response AS isBotResponse FROM messages m LEFT JOIN message_context c ON c.message_id=m.id
-      WHERE (c.profile_id=? AND c.source=? AND (?='twitch' OR c.session_id IS ?)) OR (? AND c.message_id IS NULL)
-      ORDER BY m.timestamp DESC,m.rowid DESC LIMIT ?`).all(profileId,source,source,sessionId,Number(legacy),limit) as ChatRecord[];
+  scopedContext(limit: number, profileId: string, source: 'twitch'|'test', sessionId: number|null, excludeId?: string): ChatRecord[] {
+    // Unassigned legacy rows remain available to the original profile, outside live sessions only.
+    const legacy = source === 'twitch' && sessionId === null &&
+      Boolean((this.db.prepare('SELECT legacy_context FROM profiles WHERE id=?').get(profileId) as {legacy_context:number})?.legacy_context);
+    const rows = this.db.prepare(`SELECT m.username,m.message,m.timestamp,m.is_bot_response AS isBotResponse
+      FROM messages m ${legacy ? 'LEFT JOIN' : 'JOIN'} message_context c ON c.message_id=m.id
+      WHERE m.id IS NOT ? AND ((c.profile_id=? AND c.source=? AND c.session_id IS ?)
+        ${legacy ? 'OR c.message_id IS NULL' : ''})
+      ORDER BY m.timestamp DESC,m.rowid DESC LIMIT ?`)
+      .all(excludeId ?? null, profileId, source, sessionId, limit) as ChatRecord[];
     return rows.map(r=>({...r,isBotResponse:Boolean(r.isBotResponse)})).reverse();
   }
   feed(limit=100,sessionId?:number,offset=0): FeedMessage[] {
@@ -349,8 +362,59 @@ export class AppDatabase {
       )
       ORDER BY m.timestamp DESC, m.rowid DESC LIMIT 1`).get(twitchId, profileId, profileId);
   }
-  startSession(profileId?:string): number {
-    const r = this.db.prepare('INSERT INTO sessions (start_time,profile_id,legacy) VALUES (?,?,?)').run(new Date().toISOString(),profileId??null,profileId?0:1);
+  // Use only channel-bound sessions and tagged Twitch IDs. Names can change or collide.
+  private viewerMessages(profileId: string, channel: string, messageId?: string) {
+    return this.db.prepare(`SELECT m.id AS messageId, m.viewer_id AS id, m.username
+      FROM messages m JOIN viewers v ON v.id=m.viewer_id
+      JOIN message_context c ON c.message_id=m.id JOIN sessions s ON s.id=c.session_id
+      WHERE c.profile_id=? AND s.profile_id=c.profile_id AND s.twitch_channel=?
+        AND c.source='twitch' AND m.is_bot_response=0
+        AND v.twitch_id GLOB '[1-9]*' AND v.twitch_id NOT GLOB '*[^0-9]*'
+        ${messageId !== undefined ? 'AND m.id=?' : ''}
+      ORDER BY m.rowid DESC LIMIT 100`).all(profileId, channel, ...(messageId !== undefined ? [messageId] : [])) as
+      {messageId: string; id: number; username: string}[];
+  }
+
+  viewerEntries(profileId: string, channel: string): ViewerEntry[] {
+    const saved = this.db.prepare(`SELECT viewer_id AS id, username, revision, note FROM viewer_notes
+      WHERE profile_id=? AND channel=? ORDER BY username COLLATE NOCASE`).all(profileId, channel) as
+      { id: number; username: string; revision: string; note: string }[];
+    const entries = new Map<number, ViewerEntry>();
+    for (const { id, ...note } of saved) entries.set(id, { ...note, messageId: null });
+    for (const {id, username, messageId} of this.viewerMessages(profileId, channel)) {
+      const previous = entries.get(id);
+      if (!previous?.messageId) entries.set(id, {username, messageId, note: previous?.note ?? null, revision: previous?.revision ?? null});
+    }
+    return [...entries.values()];
+  }
+
+  changeViewerNote(profileId: string, channel: string, change:
+    {messageId: string; note: string} | {revision: string; note: string | null}) {
+    if ('revision' in change) {
+      // Compare and swap, also for deletes. A stale editor cannot replace a newer note.
+      const result = change.note === null
+        ? this.db.prepare('DELETE FROM viewer_notes WHERE profile_id=? AND channel=? AND revision=?')
+            .run(profileId, channel, change.revision)
+        : this.db.prepare('UPDATE viewer_notes SET note=?, revision=? WHERE profile_id=? AND channel=? AND revision=?')
+            .run(change.note, crypto.randomUUID(), profileId, channel, change.revision);
+      return result.changes === 1;
+    }
+    const [viewer] = this.viewerMessages(profileId, channel, change.messageId);
+    if (!viewer) return false;
+    return this.db.prepare(`INSERT INTO viewer_notes (profile_id,channel,viewer_id,username,note,revision)
+      VALUES (?,?,?,?,?,?) ON CONFLICT(profile_id,channel,viewer_id) DO NOTHING`)
+      .run(profileId, channel, viewer.id, viewer.username, change.note, crypto.randomUUID()).changes === 1;
+  }
+
+  viewerNote(profileId: string, channel: string, twitchId: string): string | undefined {
+    const row = this.db.prepare(`SELECT n.note FROM viewer_notes n JOIN viewers v ON n.viewer_id=v.id
+      WHERE n.profile_id=? AND n.channel=? AND v.twitch_id=?`).get(profileId, twitchChannelKey(channel), twitchId) as {note:string} | undefined;
+    return row?.note;
+  }
+
+  startSession(profileId?:string, channel = ''): number {
+    const r = this.db.prepare('INSERT INTO sessions (start_time,profile_id,legacy,twitch_channel) VALUES (?,?,?,?)')
+      .run(new Date().toISOString(),profileId??null,profileId?0:1,twitchChannelKey(channel) || null);
     return Number(r.lastInsertRowid);
   }
   endSession(id: number, messageCount: number): void {

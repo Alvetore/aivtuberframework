@@ -1,5 +1,4 @@
 import type { Settings } from '../shared/types.js';
-import { redactSecrets } from './redact.js';
 import { modelConfigured } from '../shared/readiness.js';
 
 export interface LlmMessage { role: 'system' | 'user' | 'assistant'; content: string; }
@@ -53,14 +52,20 @@ export class OpenAICompatibleProvider {
           }
           return { text, usage, attempts:attempt+1 };
         }
-        throw new Error(`LLM вернула ${response.status}: ${redactSecrets(await response.text())}`);
+        // Providers can echo the full prompt, including viewer preferences, in an error body.
+        await response.text();
+        const hint = response.status === 401 || response.status === 403 ? 'Проверьте ключ и права доступа.'
+          : response.status === 429 ? 'Превышен лимит запросов.' : 'Проверьте адрес сервера и модель.';
+        throw new Error(`LLM вернула ${response.status}: ${hint}`);
       } catch (e) {
         signal?.throwIfAborted();
         const errMsg = e instanceof Error ? e.message : String(e);
-        if (/LLM вернула 4(?!29)\d\d:/.test(errMsg)) {
+        if (/^LLM вернула 4(?!29)\d\d:/.test(errMsg)) {
           throw e instanceof Error ? e : new Error(errMsg);
         }
-        if (e instanceof Error && e.name === 'AbortError') {
+        if (e instanceof SyntaxError) {
+          lastError = new Error('Сервер LLM вернул некорректный JSON.');
+        } else if (e instanceof Error && e.name === 'AbortError') {
           lastError = new Error(`LLM таймаут после ${REQUEST_TIMEOUT_MS}ms`);
         } else {
           lastError = e instanceof Error ? e : new Error(String(e));

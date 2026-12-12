@@ -68,7 +68,9 @@ describe('workspace migration and profile persistence', () => {
     tagged(db, 'fresh-live', fresh.id, 'twitch', 2);
     tagged(db, 'fresh-test', fresh.id, 'test', null);
     tagged(db, 'fresh-other-test', fresh.id, 'test', 99);
-    expect(db.scopedContext(20, inherited, 'twitch', 1).map(row => row.message)).toEqual(['Старый текст — без изменений', 'Исходный ответ', 'Текст original-live']);
+    expect(db.profileFeed(inherited).map(row => row.message)).toEqual(['Старый текст — без изменений', 'Исходный ответ', 'Текст original-live']);
+    expect(db.scopedContext(20, inherited, 'twitch', 1).map(row => row.message)).toEqual(['Текст original-live']);
+    expect(db.scopedContext(20, inherited, 'twitch', 2)).toEqual([]);
     expect(db.scopedContext(20, fresh.id, 'twitch', 2).map(row => row.message)).toEqual(['Текст fresh-live']);
     expect(db.scopedContext(20, fresh.id, 'test', null).map(row => row.message)).toEqual(['Текст fresh-test']);
     expect(db.scopedContext(20, inherited, 'test', null)).toEqual([]);

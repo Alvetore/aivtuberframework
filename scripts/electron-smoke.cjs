@@ -144,6 +144,7 @@ async function run(window) {
   if (phase === 'clear' && !keys.every(key => before.masks[key] === '***')) throw new Error('Saved secrets did not survive application restart.');
   if (phase === 'verify' && !keys.every(key => before.masks[key] === '')) throw new Error('Deleted secrets returned after application restart.');
 
+  if (phase === 'clear' || phase === 'verify') await checkViewerMemory(window, phase);
   if (phase === 'save') {
     await inWindow(window, async (values) => {
       const keys = Object.keys(values);
@@ -228,6 +229,49 @@ async function run(window) {
   clearTimeout(deadline);
   console.log(JSON.stringify({ smoke: 'electron', phase, ok: true, ui: 'loaded', sameOriginApi: true, authenticatedWebSocket: true, rawSecretBridge: false, ...(phase === 'save' ? { masks: 'verified', broadcast: 'masked', avatar: 'same-origin', ...(process.argv.includes('--dev') ? { devReload: true } : {}) } : { persistedState: 'verified' }) }));
   app.quit();
+}
+
+async function checkViewerMemory(window, phase) {
+  await inWindow(window, async phase => {
+    const wait = async predicate => {
+      for (let n=0;n<80;n++) {
+        const value = await predicate();
+        if (value) return value;
+        await new Promise(resolve=>setTimeout(resolve,35));
+      }
+      throw new Error('Viewer memory UI did not reach expected state: '+predicate);
+    };
+    const click = async selector => (await wait(()=>{
+      const node = document.querySelector(selector);
+      return node && !node.disabled && node.getClientRects().length && node;
+    })).click();
+    const state = async () => (await fetch('/api/snapshot')).json();
+    await click('.desk-tabs .segmented-control button:first-child');
+    await click('[data-action="follow-ups"]');
+    await wait(async ()=>(await state()).runtime.followUps);
+    await click('[data-action="viewers"]');
+    await click('.viewer-dialog .viewer-list button');
+    const note = 'puzzle fan fixture';
+    const field = await wait(()=>document.querySelector('.viewer-dialog textarea'));
+    if (phase==='clear') {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,note);
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+      await click('.viewer-dialog button[type="submit"]');
+      await wait(()=>document.querySelector('.viewer-list button')?.textContent.includes(note));
+    } else {
+      if (field.value!==note) throw new Error('Viewer note was not persisted across restarts.');
+      await click('.viewer-dialog form .text-button');
+      await click('.viewer-dialog form .danger');
+      await wait(()=>document.querySelector('.viewer-list button') && !document.querySelector('.viewer-list').textContent.includes(note));
+    }
+    const snapshot = await state();
+    if (JSON.stringify(snapshot).includes(note)) throw new Error('Viewer note exposed via snapshot.');
+    const query = new URLSearchParams({profileId:snapshot.runtime.profileId,channel:'smoke_channel'});
+    const [row] = await (await fetch('/api/live/viewers?'+query)).json();
+    if (row.note !== (phase==='clear'?note:null)) throw new Error('Unexpected viewer note after edit.');
+    await click('.viewer-dialog .panel-heading button');
+  },phase);
+  console.log(JSON.stringify({smoke:'viewer-memory',phase,followUps:true,snapshotPrivate:true}));
 }
 
 async function checkLiveDesk(window) {

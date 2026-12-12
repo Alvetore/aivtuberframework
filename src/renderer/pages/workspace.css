@@ -129,6 +129,16 @@ button.operation-row{display:flex;align-items:center;justify-content:space-betwe
 .stream-topic strong{color:#b4a9c5;font-weight:500;font-size:12px}
 .stream-topic>span{flex:1 1 190px;white-space:pre-wrap}
 .stream-topic label{flex:1 1 300px}
+.dialogue-tools{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;padding:0 3px}
+.dialogue-tools .hint{flex:1 1 270px;margin:0;font-size:12px;line-height:1.45}
+.viewer-dialog{width:min(480px,90vw);max-height:85vh;overflow:auto;color:#eee9f8;font-size:14px;overflow-wrap:anywhere;box-shadow:0 20px 70px #08070b88}
+.viewer-dialog::backdrop{background:#090712b8}
+.viewer-dialog input,.viewer-dialog textarea{display:block;width:100%;margin:10px 0 6px}
+.viewer-dialog .desk-tools{margin-top:16px}
+.viewer-dialog .desk-tools .text-button{margin-left:auto;color:#efaaa6}
+.viewer-list{display:grid;gap:6px;max-height:42vh;overflow:auto;padding:3px}
+.viewer-list button{display:grid;gap:4px;text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:0}
+.viewer-list button span{font-size:12px;font-weight:400;color:#c5bcd3;line-height:1.5}
 .stream-topic.editing button{font-size:12px}
 .inline-check{font-size:12px;gap:6px;cursor:pointer}
 .inline-check input{width:15px;height:15px;accent-color:#a477eb;margin:0}

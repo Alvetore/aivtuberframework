@@ -67,6 +67,10 @@ describe('twitch IRC parser', () => {
     parseMethod(':regular!regular@regular.tmi.twitch.tv PRIVMSG #streamer :Простое сообщение');
     expect(received.length).toBe(2);
     expect(received[1].username).toBe('regular');
+    parseMethod(':999!999@999.tmi.twitch.tv PRIVMSG #streamer :Missing user ID');
+    expect(received[2].twitchId).toBe('login:999');
+    parseMethod('@user-id=999;reply-parent-msg-id=abc :viewer!viewer@viewer.tmi.twitch.tv PRIVMSG #streamer :Blue');
+    expect(received[3].isChatReply).toBe(true);
     expect(received[1].message).toBe('Простое сообщение');
   });
 });

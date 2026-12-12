@@ -208,8 +208,9 @@ export class TwitchConnector {
       const displayName = tags['display-name'] || match[2];
       const event: ChatMessage = {
         id: tags.id || crypto.randomUUID(),
-        twitchId: tags['user-id'] || match[2],
+        twitchId: tags['user-id'] || `login:${match[2]}`,
         username: displayName,
+        ...(tags['reply-parent-msg-id'] ? { isChatReply: true } : {}),
         message: match[4],
         timestamp: new Date().toISOString(),
         badges: tags.badges ? tags.badges.split(',').filter(Boolean) : [],

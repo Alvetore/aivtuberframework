@@ -95,6 +95,21 @@ function seedLegacyDatabase() {
   } finally { db.close(); }
 }
 
+// Between launches, add a verified viewer to the migrated test profile. No Twitch connection.
+function seedViewer() {
+  const Database = require('better-sqlite3');
+  const db = new Database(path.join(profile, 'vtuber.sqlite'), {fileMustExist:true});
+  try {
+    const {value:profileId} = db.prepare("SELECT value FROM workspace_state WHERE key='active_profile'").get();
+    const now = new Date().toISOString();
+    db.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('twitchChannel',?)").run(JSON.stringify('smoke_channel'));
+    const session = db.prepare("INSERT INTO sessions(start_time,end_time,profile_id,legacy,twitch_channel) VALUES(?,?,?,0,'smoke_channel')").run(now,now,profileId);
+    const viewer = db.prepare("INSERT INTO viewers(twitch_id,username,first_seen,last_seen) VALUES('123','Smoke viewer',?,?)").run(now,now);
+    db.prepare("INSERT INTO messages(id,viewer_id,username,message,timestamp) VALUES('viewer-message',?,'Smoke viewer','Hi',?)").run(viewer.lastInsertRowid,now);
+    db.prepare("INSERT INTO message_context(message_id,profile_id,session_id,source) VALUES('viewer-message',?,?,'twitch')").run(profileId,session.lastInsertRowid);
+  } finally { db.close(); }
+}
+
 function verifyPreservation() {
   const Database = require('better-sqlite3');
   const db = new Database(path.join(profile, 'vtuber.sqlite'), { readonly: true });
@@ -147,6 +162,7 @@ try {
     console.log(summaries.join('\n'));
     if (result.code !== 0 || !summaries.some(line => line.includes('"ok":true')) || !summaries.some(line => line.includes('"shutdown":"clean"'))) throw new Error(`Electron ${phase} failed: ${result.output.slice(-5000)}`);
     verifyPreservation();
+    if (phase === 'save') seedViewer();
   }
   console.log(JSON.stringify({ smoke: packaged ? 'packaged' : development ? 'development' : 'built', ok: true, legacyMigration: true, historyPreserved: true, secretBytesRemoved: true }));
 } finally {

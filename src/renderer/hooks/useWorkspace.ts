@@ -54,7 +54,7 @@ export function useWorkspace(){
   const test=useCallback((text:string,voice=false)=>run(()=>api<{operationId:string}>('/api/test-message',{method:'POST',body:JSON.stringify({text,voice})})),[run]);
   const save=useCallback(async(data:Partial<Settings>)=>{await run(async()=>{await api('/api/settings',{method:'PUT',body:JSON.stringify(data)});await refresh();});},[run,refresh]);
   const avatarState=useCallback((state:'loaded'|'loading'|'error',error?:string)=>sendRef.current({type:'avatar_state',payload:{state,error}}),[]);
-  const live=useCallback(async (action:'topic'|'selection'|'captions', body:object)=>{
+  const live=useCallback(async (action:'topic'|'selection'|'captions'|'follow-ups', body:object)=>{
     await run(()=>api('/api/live/'+action,{method:'PUT',body:JSON.stringify(body)}));
     await refresh();
   },[run,refresh]);

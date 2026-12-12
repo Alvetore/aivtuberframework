@@ -10,7 +10,7 @@ import { AppDatabase } from './database.js';
 import { OpenAICompatibleProvider } from './llm.js';
 import { TwitchConnector } from './twitch.js';
 import { ConversationEngine } from './conversation.js';
-import { liveCaption } from '../shared/product.js';
+import { liveCaption, twitchChannelKey } from '../shared/product.js';
 import { modelConfigured, isLocalModel } from '../shared/readiness.js';
 import { TtsQueue } from './tts.js';
 import { Secrets, persistInElectron } from './secrets.js';
@@ -22,6 +22,7 @@ import { VTubeStudioProvider, DisabledAvatarProvider, type AvatarProvider, type 
 import type { LogEntry, Settings, Status } from '../shared/types.js';
 import { SettingsPutSchema, ChatTestSchema, VoicePreviewSchema } from '../shared/schemas.js';
 import { RuntimeCommandSchema, SnapshotSchema, PublicSettingsSchema, QueueSchema, StatusSchema, LogSchema, ProfileSchema, WorkspacePayloadSchema, ConnectionCheckSchema, type Snapshot, type WorkspacePayload, type ConnectionCheck } from '../shared/product.js';
+import { registerViewerNotes } from './viewer-notes.js';
 import { registerProfileRoutes } from './profiles.js';
 import { registerSettingsMutationGuard } from './settings-mutation.js';
 import { redactSecrets } from './redact.js';
@@ -203,6 +204,11 @@ app.get('/api/settings', () => maskedSettings());
 app.get('/api/snapshot',()=>snapshot());
 app.get('/api/operations/:id',(request,reply)=>{const id=z.string().uuid().parse((request.params as {id:string}).id);const op=db.getOperation(id);return op??reply.code(404).send({error:'Операция не найдена.'});});
 app.post('/api/runtime/:command', async (request)=>{cancelLipTest();return engine.command(RuntimeCommandSchema.parse((request.params as {command:string}).command));});
+registerViewerNotes(app, db);
+app.put('/api/live/follow-ups', async request => {
+  engine.setFollowUps(z.object({enabled:z.boolean()}).strict().parse(request.body).enabled);
+  return engine.state;
+});
 app.put('/api/live/captions', async request => {
   engine.setCaptions(z.object({enabled:z.boolean()}).parse(request.body).enabled);
   return engine.state;
@@ -228,6 +234,9 @@ app.get('/api/sessions', request=>{const q=z.object({offset:z.coerce.number().in
 app.get('/api/sessions/:id',request=>{const id=z.coerce.number().int().positive().parse((request.params as {id:string}).id);const q=z.object({offset:z.coerce.number().int().min(0).default(0),limit:z.coerce.number().int().min(1).max(200).default(200)}).parse(request.query);return db.sessionDetail(id,q.offset,q.limit);});
 function applySettings(next: Settings) {
   const previous = settings;
+  if (engine.state.sessionId !== null && twitchChannelKey(previous.twitchChannel) !== twitchChannelKey(next.twitchChannel)) {
+    engine.command('stop');
+  }
   settings = next;
   tts.rebuild();
   if (previous.avatarMode !== next.avatarMode || previous.vtubeStudioUrl !== next.vtubeStudioUrl) {

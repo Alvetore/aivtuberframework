@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { FeedMessage, Operation, RuntimeCommand, Snapshot } from '../../shared/product';
-import { liveCaption, selectableMessage } from '../../shared/product';
+import { liveCaption, selectableMessage, twitchChannelKey } from '../../shared/product';
 import { liveBlocker, modelConfigured } from '../../shared/readiness';
 import { Hotkeys } from '../components/Hotkeys';
 import { AvatarPreview } from '../components/AvatarOverlay';
 import { createDemo, demoAction } from './demo';
+import { ViewerMemory } from './ViewerMemory';
 import { LiveReport } from './LiveReport';
 import { StatusCards } from '../components/StatusCards';
 import { ChatTester } from '../components/ChatTester';
@@ -16,7 +17,7 @@ export interface LivePageProps {
   snapshot: Snapshot; connected: boolean; busy: boolean; error: string;
   onCommand: (command: RuntimeCommand) => Promise<void>;
   playerReady?: boolean; visible?: boolean;
-  onLive?: (action: 'topic'|'selection'|'captions',body: object)=>Promise<void>;
+  onLive?: (action: 'topic'|'selection'|'captions'|'follow-ups',body: object)=>Promise<void>;
   onTest: (text: string, voice: boolean) => Promise<{operationId: string}>;
   avatarPreview?: ReactNode;
   onNavigate: (section: string, guided?:boolean) => void;
@@ -68,7 +69,7 @@ export function OperationDetail({ operation }: {operation: Operation}) {
   const en = c('ru', 'en') === 'en';
   return <div className="operation-detail">
     <span className={`state-badge outcome-${operation.outcome}`}>{operationLabel(operation, en)}</span>
-    <p className="hint">{operation.trigger==='manual'?c('Ручной выбор','Manual selection'):operation.trigger==='idle'?c('Инициатива ведущей','Host initiative'):operation.source === 'test' ? c('Локальный тест', 'Local test') : 'Twitch'} · {operation.author}</p>
+    <p className="hint">{operation.trigger==='follow_up'?c('Продолжение диалога','Follow-up'):operation.trigger==='manual'?c('Ручной выбор','Manual selection'):operation.trigger==='idle'?c('Инициатива ведущей','Host initiative'):operation.source === 'test' ? c('Локальный тест', 'Local test') : 'Twitch'} · {operation.author}</p>
     {operation.priorReason && <p className="hint">{c('Почему было пропущено','Originally skipped')} · {reasonLabel(operation.priorReason,en)}</p>}
     {operation.reason && <p>{reasonLabel(operation.reason, en)}</p>}
     {operation.error && <p className="inline-error" role="alert">{operation.error}</p>}
@@ -120,6 +121,7 @@ export function LivePage(props:LivePageProps) {
   const demo=!!sample && real.runtime.state==='stopped';
   const s=demo?sample!:real;
   const {runtime,settings,queue,operations}=s;
+  const channel = twitchChannelKey(settings.twitchChannel);
   const running=runtime.state==='running';
   const stopped=runtime.state==='stopped';
   const enabled=demo || (props.connected && !props.busy);
@@ -229,6 +231,17 @@ export function LivePage(props:LivePageProps) {
     <div hidden={tab!=='live'} className="desk-body">
       {demo?<div className="stream-topic"><strong>{c('Тема эфира','Stream topic')}</strong> {runtime.topic}</div>:
         <Topic key={real.serverInstanceId+runtime.profileId+runtime.lastSessionId} value={runtime.topic??''} busy={!enabled} onSave={async topic=>{await props.onLive?.('topic',{topic});}}/>}
+      {!demo && <div className="dialogue-tools">
+        <label className="inline-check">
+          <input type="checkbox" checked={!!runtime.followUps} disabled={!enabled} data-action="follow-ups"
+            onChange={e=>void props.onLive?.('follow-ups',{enabled:e.target.checked}).catch(()=>{})}/>
+          {c('Продолжать диалог','Follow up')}
+        </label>
+        <span className="hint">{c('После вопроса ведущей зритель может ответить без упоминания в течение 45 секунд.',
+          'After the host asks a question, the viewer can reply without a mention for 45 seconds.')}</span>
+        {props.visible !== false && tab === 'live' && props.connected &&
+          <ViewerMemory key={real.serverInstanceId+runtime.profileId+channel} profileId={runtime.profileId} channel={channel} disabled={!enabled}/>}
+      </div>}
       <div className="live-grid">
         <article className="workspace-panel feed-panel">
           <div className="panel-heading"><h3>{c('Разговор','Conversation')}</h3>
@@ -253,7 +266,7 @@ export function LivePage(props:LivePageProps) {
             <p className="current-action">{pending?operationLabel(pending,en):queue.state==='speaking'?c('Проверка голоса','Voice preview'):runtime.muted?c('Звук выключен','Muted'):running?c('Слушает чат','Listening to chat'):c('Ожидание запуска','Waiting to start')}</p>
             {queue.text&&<p className="queue-text">{queue.text}</p>}
             {cooldown>0&&<p className="hint">{c('До следующего ответа','Cooldown')} · {cooldown} {c('с','s')}</p>}
-            {chosen&&<div className="next-choice"><strong>{c('Следом','Up next')} · {chosen.author}</strong><p>{chosen.prompt}</p>
+            {chosen&&<div className="next-choice"><strong>{chosen.trigger==='follow_up'?c('Продолжение диалога','Follow-up'):c('Следом','Up next')} · {chosen.author}</strong><p>{chosen.prompt}</p>
               <button type="button" className="text-button" disabled={!enabled} onClick={()=>choose()}>{c('Снять выбор','Clear selection')}</button></div>}
             {demo&&pending&&<button type="button" className="text-button" onClick={()=>setSample(demoAction(s,'finish',en))}>{c('Закончить реплику','Finish line')}</button>}
           </article>
