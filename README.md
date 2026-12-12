@@ -34,7 +34,7 @@
 
 ## Скачать готовое приложение для Windows
 
-**[Скачать Windows x64 — v0.4.0 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.4.0/AI-VTuber-Framework-Lite-0.4.0-win-x64.zip)** · [Все релизы](https://github.com/Alvetore/aivtuberframework/releases)
+**[Скачать Windows x64 — v0.5.0 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.5.0/AI-VTuber-Framework-Lite-0.5.0-win-x64.zip)** · [Все релизы](https://github.com/Alvetore/aivtuberframework/releases)
 
 1. Скачайте ZIP из раздела **Assets** релиза.
 2. Полностью распакуйте архив в удобную папку.
@@ -175,7 +175,7 @@ Electron запускает backend и в dev-режиме. Vite проксир�
 
 ## Рабочая студия
 
-### Мимика и движение губ в 0.5.0 (в разработке)
+### Мимика и движение губ в 0.5.0
 
 - Нажмите **«Попробовать демо»** на вкладке **«Эфир»**. Первая реплика показывает улыбку. Выберите вопрос про стекло или причал и нажмите **«Закончить реплику»**, чтобы увидеть удивление или интерес. Демо работает без звука, подключения к Twitch и ключей API.
 - В разделе **«Аватар»** выберите **«Аватар в приложении»**. Четыре кнопки под моделью меняют выражение лица только в предпросмотре. Проверка не меняет настройки и картинку в окне OBS.

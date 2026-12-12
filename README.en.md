@@ -34,7 +34,7 @@ A Windows desktop app that reads your Twitch chat, holds a conversation through 
 
 ## Download for Windows
 
-**[Download Windows x64 — v0.4.0 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.4.0/AI-VTuber-Framework-Lite-0.4.0-win-x64.zip)** · [All releases](https://github.com/Alvetore/aivtuberframework/releases)
+**[Download Windows x64 — v0.5.0 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.5.0/AI-VTuber-Framework-Lite-0.5.0-win-x64.zip)** · [All releases](https://github.com/Alvetore/aivtuberframework/releases)
 
 1. Download the ZIP from the release **Assets**.
 2. Extract the archive completely into a folder of your choice.
@@ -175,7 +175,7 @@ LLM and OpenAI Audio keys are tied to the protocol, host and port of each servic
 
 ## The studio workflow
 
-### Facial expressions and lip sync in 0.5.0 (in development)
+### Facial expressions and lip sync in 0.5.0
 
 - Select **Try demo** on the **Live** tab. The first reply shows a smile. Choose the question about glass or the next build, then select **Finish line** to see surprise or curiosity. The silent demo runs without Twitch or API keys.
 - Under **Avatar**, choose **In-app avatar**. The four buttons below the model change the preview only. Trying an expression leaves your settings and the OBS window untouched.
