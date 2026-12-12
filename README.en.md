@@ -34,7 +34,7 @@ A Windows desktop app that reads your Twitch chat, holds a conversation through 
 
 ## Download for Windows
 
-**[Download Windows x64 — v0.2.0 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.2.0/AI-VTuber-Framework-Lite-0.2.0-win-x64.zip)** · [All releases](https://github.com/Alvetore/aivtuberframework/releases)
+**[Download Windows x64 — v0.3.0 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.3.0/AI-VTuber-Framework-Lite-0.3.0-win-x64.zip)** · [All releases](https://github.com/Alvetore/aivtuberframework/releases)
 
 1. Download the ZIP from the release **Assets**.
 2. Extract the archive completely into a folder of your choice.
@@ -175,16 +175,14 @@ LLM and OpenAI Audio keys are tied to the protocol, host and port of each servic
 
 ## The studio workflow
 
-### In development · 0.3.0
-
-These features are not included in the 0.2.0 download.
+### Conversations and viewer memory in 0.3.0
 
 - Enable **Follow up** on the desk for the current session. When the host ends a reply with a question, the same viewer has 45 seconds to answer without a mention. With voice enabled the timer starts after successful playback. Response limits still apply. You can clear or replace a waiting reply on the desk.
 - Open **Viewer memory** and choose an author from the last 100 channel messages. Add a note of up to 200 characters. Notes are tied to the profile, channel and numeric Twitch user ID. Find saved notes by name, edit or delete them even after chat history expires.
 - Notes are stored in the local SQLite database. The selected model receives a viewer’s note when replying to that viewer and may say it on stream. Leave out personal data. Deletion affects future requests and leaves prior replies in history. Notes are excluded from profile exports, duplicates, rehearsals and unsolicited host prompts.
 - Chat context is limited to the current session. Changing channels while paused ends that session. Previous sessions remain available in Diagnostics.
 
-### Try the 0.2.0 desk
+### Try the live desk
 
 - **Live → Try demo** uses a simulated chat and scripted replies, with no external requests, playback or changes to your history. Select **Answer next** and then **Finish line**.
 - **Preparation** links directly to the model, Twitch, voice and avatar settings. Test text first, then optionally add speech. Preview voice changes without saving. Cloud tests may incur charges.
