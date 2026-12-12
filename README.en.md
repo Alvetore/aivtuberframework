@@ -34,7 +34,7 @@ A Windows desktop app that reads your Twitch chat, holds a conversation through 
 
 ## Download for Windows
 
-**[Download Windows x64 — v0.3.0 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.3.0/AI-VTuber-Framework-Lite-0.3.0-win-x64.zip)** · [All releases](https://github.com/Alvetore/aivtuberframework/releases)
+**[Download Windows x64 — v0.4.0 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.4.0/AI-VTuber-Framework-Lite-0.4.0-win-x64.zip)** · [All releases](https://github.com/Alvetore/aivtuberframework/releases)
 
 1. Download the ZIP from the release **Assets**.
 2. Extract the archive completely into a folder of your choice.
@@ -175,16 +175,16 @@ LLM and OpenAI Audio keys are tied to the protocol, host and port of each servic
 
 ## The studio workflow
 
-### Auto pick questions in development · 0.4.0
+### Auto pick questions in 0.4.0
 
-The development branch adds **Auto pick questions** to the desk. It is off by default and is not included in the 0.3.0 download.
+Enable **Auto pick questions** on the desk before or during a live session. It is off by default.
 
 - The host waits two seconds and picks one message. Direct questions and questions shared by several viewers get priority. While the host is busy, candidates may change until 45 seconds after selection began. Manual choices and follow-ups take priority.
 - **Now** shows the current pick and how many viewers asked. Clear the pick or choose **Answer next** under a different message. Group replies omit viewer notes.
 - Local rules match variations in case, whitespace, punctuation and some introductory phrases. Paraphrases may be treated as new questions.
 - For one minute auto pick skips questions already handled. If the model repeats a recent reply of four or more words, the studio suppresses it in chat, speech and captions. Token usage still counts.
 
-### Conversations and viewer memory in 0.3.0
+### Conversations and viewer memory
 
 - Enable **Follow up** on the desk for the current session. When the host ends a reply with a question, the same viewer has 45 seconds to answer without a mention. With voice enabled the timer starts after successful playback. Response limits still apply. You can clear or replace a waiting reply on the desk.
 - Open **Viewer memory** and choose an author from the last 100 channel messages. Add a note of up to 200 characters. Notes are tied to the profile, channel and numeric Twitch user ID. Find saved notes by name, edit or delete them even after chat history expires.
