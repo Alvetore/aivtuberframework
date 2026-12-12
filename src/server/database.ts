@@ -176,6 +176,23 @@ export class AppDatabase {
             FROM operations WHERE session_id=?)`).get(r.id) as {opCount:number;totalTokens:number|null};
     return {id:r.id,profileId:r.profile_id??null,profileName:r.profile_name??null,startTime:r.start_time,endTime:r.end_time,messageCount:r.message_count,legacy:Boolean(r.legacy),operationCount:stats.opCount,totalTokens:stats.totalTokens};
   }
+  sessionReport(id: number, profileId: string) {
+    // Operations expire separately from messages. Never extrapolate from a page of the feed.
+    return this.db.prepare(`SELECT
+      count(*) FILTER (WHERE json_extract(data,'$.messageId') IS NOT NULL) AS received,
+      count(*) FILTER (WHERE json_extract(data,'$.replyId') IS NOT NULL) AS replies,
+      count(*) FILTER (WHERE json_extract(data,'$.outcome')='skipped') AS skipped,
+      count(*) FILTER (WHERE json_extract(data,'$.trigger')='manual') AS manual,
+      count(*) FILTER (WHERE json_extract(data,'$.outcome')='failed') AS failed,
+      count(*) FILTER (WHERE json_extract(data,'$.outcome')='cancelled') AS interrupted
+      FROM operations WHERE session_id=? AND profile_id=?`).get(id,profileId);
+  }
+  sessionMessage(id: string, session: number, profileId: string) {
+    return this.db.prepare(`SELECT m.id, m.message, m.timestamp, m.username, v.twitch_id AS twitchId
+      FROM messages m JOIN message_context c ON c.message_id=m.id JOIN viewers v ON v.id=m.viewer_id
+      WHERE m.id=? AND c.session_id=? AND c.profile_id=? AND c.source='twitch' AND m.is_bot_response=0`)
+      .get(id,session,profileId) as Omit<ChatMessage,'badges'> | undefined;
+  }
   sessionDetail(id:number,offset=0,limit=200):SessionDetail {
     const row=this.db.prepare('SELECT s.*,p.name AS profile_name FROM sessions s LEFT JOIN profiles p ON p.id=s.profile_id WHERE s.id=?').get(id);
     if(!row) throw Object.assign(new Error('Сессия не найдена.'),{statusCode:404});

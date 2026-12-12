@@ -1,4 +1,5 @@
 import { useI18n } from '../i18n';
+import { liveBlocker } from '../../shared/readiness';
 import type { Operation, RuntimeCommand, Snapshot } from '../../shared/product';
 
 export function useWorkspaceCopy() {
@@ -42,12 +43,14 @@ export function reasonLabel(reason: string | undefined, english = false): string
   return reasons[reason]?.[english ? 1 : 0] ?? reason;
 }
 
-export function commandBlockReason(snapshot: Snapshot, command: RuntimeCommand, connected: boolean, busy: boolean, english = false): string {
+export function commandBlockReason(snapshot: Snapshot, command: RuntimeCommand, connected: boolean, busy: boolean, english = false, player = true): string {
   if (!connected) return english ? 'Waiting for the app connection' : 'Ожидается связь с приложением';
   if (busy) return english ? 'Wait for the current command' : 'Дождитесь выполнения команды';
   if (command === 'start' || command === 'resume') {
-    if (!snapshot.settings.llmApiKey || !snapshot.settings.llmModel) return english ? 'Configure the model in Connections' : 'Настройте модель в «Подключениях»';
-    if (snapshot.status.twitch !== 'connected') return english ? 'Connect Twitch first; local tests work without it' : 'Подключите Twitch; локальный тест работает без него';
+    const blocker = liveBlocker(snapshot.settings, snapshot.status.twitch === 'connected', player);
+    if (blocker === 'llm') return english ? 'Configure your model' : 'Настройте модель';
+    if (blocker === 'twitch') return english ? 'Connect Twitch to start the host' : 'Для запуска ведущей подключите Twitch';
+    if (blocker === 'player') return english ? 'Waiting for the audio player' : 'Ожидаем подключения аудиоплеера';
   }
   return '';
 }

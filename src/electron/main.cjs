@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, globalShortcut } = require('electron');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -20,6 +20,10 @@ let serverUrl = '';
 let quitting = false;
 let restarting = false;
 let mainWindow = null;
+const shortcuts = require('./shortcuts.cjs').createShortcuts(globalShortcut, action => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('studio:shortcut', action);
+});
+app.on('will-quit', shortcuts.clear);
 let avatarWindow = null;
 const watchers = [];
 let reloadTimer;
@@ -147,8 +151,11 @@ function createWindow() {
     },
   });
   mainWindow = window;
+  window.webContents.on('did-start-loading', shortcuts.clear);
+  window.webContents.on('render-process-gone', shortcuts.clear);
   window.on('closed', () => {
     if (mainWindow !== window) return;
+    shortcuts.clear();
     mainWindow = null;
     if (avatarWindow && !avatarWindow.isDestroyed()) avatarWindow.close();
   });
@@ -168,6 +175,10 @@ function registerIpc() {
     const allowedOrigin = isDevMode() ? new URL(process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173').origin : serverUrl;
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || new URL(event.senderFrame.url).origin !== allowedOrigin) throw new Error('Untrusted IPC sender.');
     return handler(event, ...args);
+  });
+  handle('studio:shortcuts', (event, enabled) => {
+    if (event.sender !== mainWindow?.webContents || typeof enabled !== 'boolean') throw new Error('Invalid shortcut request.');
+    return shortcuts.enable(enabled);
   });
   handle('app:version', () => app.getVersion());
   handle('app:userData', () => app.getPath('userData'));

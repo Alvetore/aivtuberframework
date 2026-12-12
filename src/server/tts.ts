@@ -2,6 +2,7 @@ import type { EventBus } from './event-bus.js';
 import type { Settings } from '../shared/types.js';
 import type { Operation, QueueSnapshot } from '../shared/product.js';
 import { redactSecrets } from './redact.js';
+import type { TtsFormData } from '../shared/schemas.js';
 import { serviceOrigin } from '../shared/secrets.js';
 
 export type TtsEngine = 'webspeech' | 'silero' | 'openai' | 'elevenlabs';
@@ -22,6 +23,22 @@ export interface TtsProvider {
   cancel(): void;
   notifyDone?(text: string, id?: string, error?: string): void;
   notifyStarted?(text: string, id?: string): void;
+}
+
+// Resolve masked fields in memory against the active configuration. A draft
+// must never change the destination of a stored credential.
+export function previewSettings(saved: Settings, draft?: TtsFormData): Settings {
+  if (!draft) return saved;
+  const target = serviceOrigin(draft.openaiTtsEndpoint || 'https://api.openai.com/v1/audio/speech');
+  if (draft.ttsEngine === 'openai' && (!target || (draft.openaiTtsApiKey === '***' &&
+      target !== serviceOrigin(saved.openaiTtsEndpoint || 'https://api.openai.com/v1/audio/speech')))) {
+    throw Object.assign(new Error('Проверьте URL и ключ OpenAI Audio для выбранного сервера.'), { statusCode: 400 });
+  }
+  return {
+    ...saved, ...draft,
+    openaiTtsApiKey: draft.openaiTtsApiKey === '***' ? saved.openaiTtsApiKey : draft.openaiTtsApiKey || '',
+    elevenlabsApiKey: draft.elevenlabsApiKey === '***' ? saved.elevenlabsApiKey : draft.elevenlabsApiKey || '',
+  };
 }
 
 export function resolveTtsProvider(ctx: TtsContext): TtsProvider {
@@ -184,6 +201,7 @@ class OpenAiTtsProvider extends BaseProvider {
       const response = await fetch(this.endpoint, {
         method: 'POST',
         headers,
+        redirect: 'error',
         signal,
         body: JSON.stringify({
           model: this.model || 'tts-1',
@@ -195,7 +213,7 @@ class OpenAiTtsProvider extends BaseProvider {
 
       if (!response.ok) {
         const errText = await response.text().catch(() => '');
-        throw new Error(`OpenAI TTS ${response.status}: ${redactSecrets(errText.slice(0, 150))}`);
+        throw new Error(`OpenAI TTS ${response.status}: ${redactSecrets(errText, [this.apiKey]).slice(0, 150)}`);
       }
 
       const buf = Buffer.from(await response.arrayBuffer());
@@ -249,6 +267,7 @@ class ElevenLabsTtsProvider extends BaseProvider {
       const response = await fetch(url, {
         method: 'POST',
         headers,
+        redirect: 'error',
         signal,
         body: JSON.stringify({
           text,
@@ -262,7 +281,7 @@ class ElevenLabsTtsProvider extends BaseProvider {
 
       if (!response.ok) {
         const errText = await response.text().catch(() => '');
-        throw new Error(`ElevenLabs TTS ${response.status}: ${redactSecrets(errText.slice(0, 150))}`);
+        throw new Error(`ElevenLabs TTS ${response.status}: ${redactSecrets(errText, [this.apiKey]).slice(0, 150)}`);
       }
 
       const buf = Buffer.from(await response.arrayBuffer());
@@ -323,12 +342,12 @@ export class TtsQueue {
     this.ctx.publish('queue', this.snapshot);
     if (this.ctx.getStatus) this.ctx.publish('status', this.ctx.getStatus());
   }
-  async preview(text: string): Promise<void> {
+  async preview(text: string, draft?: TtsFormData): Promise<void> {
     if (this.activeRun?.preview) throw new Error('Уже идёт прослушивание голоса.');
+    const settings = { ...previewSettings(this.ctx.getSettings(), draft), ttsEnabled: true };
     this.cancel();
     const run = { text, preview: true, cancel: undefined as (() => void) | undefined };
     this.activeRun = run;
-    const settings = { ...this.ctx.getSettings(), ttsEnabled: true };
     const provider = resolveTtsProvider({ ...this.ctx, getSettings: () => settings });
     this.provider = provider;
     let cancelReject!: (error: Error) => void;

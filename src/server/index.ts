@@ -10,6 +10,8 @@ import { AppDatabase } from './database.js';
 import { OpenAICompatibleProvider } from './llm.js';
 import { TwitchConnector } from './twitch.js';
 import { ConversationEngine } from './conversation.js';
+import { liveCaption } from '../shared/product.js';
+import { modelConfigured, isLocalModel } from '../shared/readiness.js';
 import { TtsQueue } from './tts.js';
 import { Secrets, persistInElectron } from './secrets.js';
 import { secretKeys, type SecretValues } from '../shared/secrets.js';
@@ -18,7 +20,7 @@ import { registerLocalFiles } from './local-files.js';
 import { registerSileroRoutes } from './silero.js';
 import { VTubeStudioProvider, DisabledAvatarProvider, type AvatarProvider, type VtsAuthStorage } from './avatar.js';
 import type { LogEntry, Settings, Status } from '../shared/types.js';
-import { SettingsPutSchema, TestMessageSchema } from '../shared/schemas.js';
+import { SettingsPutSchema, ChatTestSchema, VoicePreviewSchema } from '../shared/schemas.js';
 import { RuntimeCommandSchema, SnapshotSchema, PublicSettingsSchema, QueueSchema, StatusSchema, LogSchema, ProfileSchema, WorkspacePayloadSchema, ConnectionCheckSchema, type Snapshot, type WorkspacePayload, type ConnectionCheck } from '../shared/product.js';
 import { registerProfileRoutes } from './profiles.js';
 import { registerSettingsMutationGuard } from './settings-mutation.js';
@@ -66,7 +68,7 @@ let player:Client|null=null;
 let internalAvatar: 'loaded'|'loading'|'error'='loading';
 const serverInstanceId=crypto.randomUUID();
 let seq=0;
-let llmCheck:ConnectionCheck={state:effectiveSettings().llmApiKey?'configured':'unconfigured'};
+let llmCheck:ConnectionCheck={state:modelConfigured(effectiveSettings())?'configured':'unconfigured'};
 let connectionRevision=0;
 let settingsMutation=false;
 
@@ -108,17 +110,28 @@ const status = (): Status => {
   }
   return {
     twitch: twitch.isConnected ? 'connected' : 'disconnected',
-    llm: eff.llmApiKey ? 'ready' : 'unconfigured',
+    llm: modelConfigured(eff) ? 'ready' : 'unconfigured',
     tts: !settings.ttsEnabled ? 'disabled' : tts.state,
     avatar: avatarStatus,
   };
 };
 
 const tts = new TtsQueue({ bus, publish, getSettings: () => effectiveSettings(), getStatus: () => status(), onOperation:(...args)=>engine.updateOperation(...args) });
-function snapshot():Snapshot {return SnapshotSchema.parse({serverInstanceId,seq,serverTime:Date.now(),settings:maskedSettings(),status:status(),runtime:engine.state,profiles:db.listProfiles(),feed:db.profileFeed(db.activeProfileId()),operations:db.profileOperations(db.activeProfileId(),100,[engine.activeOperationId,tts.snapshot.operationId]),queue:tts.snapshot,logs,checks:{llm:llmCheck}}) as Snapshot;}
-function workspaceState():WorkspacePayload {return {runtime:engine.state,profiles:db.listProfiles(),feed:db.profileFeed(db.activeProfileId()),operations:db.profileOperations(db.activeProfileId(),100,[engine.activeOperationId,tts.snapshot.operationId]),checks:{llm:llmCheck}};}
+function snapshot():Snapshot {return SnapshotSchema.parse({serverInstanceId,seq,serverTime:Date.now(),settings:maskedSettings(),status:status(),runtime:engine.state,profiles:db.listProfiles(),feed:db.profileFeed(db.activeProfileId()),operations:db.profileOperations(db.activeProfileId(),100,[engine.activeOperationId,tts.snapshot.operationId,engine.state.selectedId]),queue:tts.snapshot,logs,checks:{llm:llmCheck}}) as Snapshot;}
+function workspaceState():WorkspacePayload {return {runtime:engine.state,profiles:db.listProfiles(),feed:db.profileFeed(db.activeProfileId()),operations:db.profileOperations(db.activeProfileId(),100,[engine.activeOperationId,tts.snapshot.operationId,engine.state.selectedId]),checks:{llm:llmCheck}};}
 let workspaceScheduled=false;
-function scheduleWorkspace(){if(workspaceScheduled)return;workspaceScheduled=true;setImmediate(()=>{workspaceScheduled=false;publish('workspace',workspaceState());});}
+let caption = '';
+function scheduleWorkspace(){
+  if (workspaceScheduled) return;
+  workspaceScheduled = true;
+  setImmediate(() => {
+    workspaceScheduled = false;
+    const state = workspaceState();
+    publish('workspace',state);
+    const next = liveCaption(state,tts.snapshot.operationId);
+    if (next !== caption) { caption = next; publish('caption', {text:caption}); }
+  });
+}
 function publishChecks(){publish('checks',llmCheck);}
 
 bus.on('LOG', (entry) => {
@@ -164,6 +177,10 @@ bus.on('TWITCH_DISCONNECTED', () => {
 const engine = new ConversationEngine(db, llm, bus, () => effectiveSettings(), tts,{twitch:()=>twitch.isConnected,player:()=>Boolean(player?.readyState===1)});
 bus.on('WORKSPACE_CHANGED',scheduleWorkspace);
 const streamerTimer = setInterval(() => void engine.streamerTick(), 5_000);
+const selectedTimer = setInterval(() => {
+  if (engine.state.selectedId) void engine.answerSelected().catch(error =>
+    bus.emit('LOG',{level:'error',source:'Conversation',message:String(error)}));
+}, 500);
 let lipTest:ReturnType<typeof setInterval>|undefined;
 function cancelLipTest(){if(lipTest)clearInterval(lipTest);lipTest=undefined;bus.emit('LIPSYNC_UPDATE',{value:0});}
 bus.on('WORKSPACE_CHANGED',()=>{if(engine.state.state==='running'&&lipTest)cancelLipTest();});
@@ -186,6 +203,23 @@ app.get('/api/settings', () => maskedSettings());
 app.get('/api/snapshot',()=>snapshot());
 app.get('/api/operations/:id',(request,reply)=>{const id=z.string().uuid().parse((request.params as {id:string}).id);const op=db.getOperation(id);return op??reply.code(404).send({error:'Операция не найдена.'});});
 app.post('/api/runtime/:command', async (request)=>{cancelLipTest();return engine.command(RuntimeCommandSchema.parse((request.params as {command:string}).command));});
+app.put('/api/live/captions', async request => {
+  engine.setCaptions(z.object({enabled:z.boolean()}).parse(request.body).enabled);
+  return engine.state;
+});
+app.put('/api/live/topic', async request => {
+  engine.setTopic(z.object({topic:z.string().max(500)}).parse(request.body).topic);
+  return engine.state;
+});
+app.put('/api/live/selection', async request => {
+  engine.selectQuestion(z.object({id:z.string().uuid().nullable()}).parse(request.body).id);
+  return engine.state;
+});
+app.get('/api/live/report', async () => {
+  const { sessionId, lastSessionId, profileId } = engine.state;
+  const id = sessionId ?? lastSessionId;
+  return id ? { id, stats: db.sessionReport(id, profileId) } : { id: null };
+});
 app.post('/api/avatar/lipsync-test',async()=>{
   if(engine.state.state==='running')throw Object.assign(new Error('Поставьте эфир на паузу перед проверкой lip-sync.'),{statusCode:409});
   cancelLipTest();const started=Date.now();lipTest=setInterval(()=>{const elapsed=Date.now()-started;if(elapsed>2000){cancelLipTest();return;}bus.emit('LIPSYNC_UPDATE',{value:(Math.sin(elapsed/95)+1)/2});},50);return {ok:true};
@@ -224,7 +258,7 @@ app.put(
       const next = secrets.effective(saved);
       if (previous.llmEndpoint !== next.llmEndpoint || previous.llmApiKey !== next.llmApiKey || previous.llmModel !== next.llmModel) {
         connectionRevision++;
-        llmCheck = { state: next.llmApiKey ? 'configured' : 'unconfigured' };
+        llmCheck = { state: modelConfigured(next) ? 'configured' : 'unconfigured' };
         publishChecks();
       }
       applySettings(saved);
@@ -263,12 +297,12 @@ app.post('/api/llm/models', async (request, reply) => {
   const savedEndpoint = eff.llmEndpoint.replace(/\/$/, '');
   const suppliedKey = body.apiKey && !body.apiKey.includes('***') ? body.apiKey : '';
   // The saved key must never be sent to a caller-supplied endpoint.
-  const apiKey = suppliedKey || (endpoint === savedEndpoint ? eff.llmApiKey : '');
+  const apiKey = suppliedKey || (body.apiKey !== '' && endpoint === savedEndpoint ? eff.llmApiKey : '');
   const revision=connectionRevision;
   const savedConfig=endpoint===savedEndpoint&&apiKey===eff.llmApiKey;
   const check=(next:ConnectionCheck)=>{if(savedConfig&&revision===connectionRevision){llmCheck=next;publishChecks();}};
 
-  if (!apiKey) {
+  if (!apiKey && !isLocalModel(endpoint)) {
     return reply.status(400).send({
       ok: false,
       error: endpoint === savedEndpoint
@@ -284,8 +318,9 @@ app.post('/api/llm/models', async (request, reply) => {
   try {
     const res = await fetch(url, {
       method: 'GET',
+      redirect: 'error',
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
         'Content-Type': 'application/json',
       },
       signal: controller.signal,
@@ -335,14 +370,14 @@ app.post('/api/tts/cancel', async () => {
 app.post('/api/tts/preview',async request=>{
   if(engine.state.state==='running')throw Object.assign(new Error('Поставьте эфир на паузу перед прослушиванием.'),{statusCode:409});
   if(!player)throw Object.assign(new Error('Аудиоплеер не подключён.'),{statusCode:409});
-  const {text}=TestMessageSchema.parse(request.body);await tts.preview(text);return {ok:true};
+  const {text,draft}=VoicePreviewSchema.parse(request.body);await tts.preview(text,draft);return {ok:true};
 });
 
 app.post(
   '/api/test-message',
-  { schema: { body: TestMessageSchema } },
+  { schema: { body: ChatTestSchema } },
   async (request) => {
-    return engine.test(request.body.text);
+    return engine.test(request.body.text, request.body.voice);
   },
 );
 
@@ -379,7 +414,7 @@ app.get('/ws', { websocket: true }, (socket) => {
 });
 
 app.addHook('preClose', async () => {
-  clearInterval(streamerTimer); cancelLipTest();engine.command('stop'); twitch.disconnect(); avatarProvider.disconnect();
+  clearInterval(streamerTimer); clearInterval(selectedTimer); cancelLipTest();engine.command('stop'); twitch.disconnect(); avatarProvider.disconnect();
   for (const client of clients) (client as unknown as { close(): void }).close();
   await cleanupSilero();
 });

@@ -8,8 +8,8 @@ import { useFormDraft } from './drafts';
 import { api } from '../hooks/api';
 import { useCopy } from '../i18n/useCopy';
 
-interface Props { initial: Settings; onSave: (data: TwitchFormData) => Promise<void>; saving: boolean; notice?: string; }
-export function TwitchForm({ initial, onSave, saving, notice }: Props) {
+interface Props { initial: Settings; onSave: (data: TwitchFormData) => Promise<void>; saving: boolean; notice?: string; connected?:boolean; }
+export function TwitchForm({ initial, onSave, saving, notice, connected }: Props) {
   const c = useCopy();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<[string, string] | null>(null);
@@ -37,7 +37,7 @@ export function TwitchForm({ initial, onSave, saving, notice }: Props) {
     try {
       await draft.submit(onSave)(values);
       await api('/api/twitch/connect', { method: 'POST', body: '{}' });
-      setResult(['Запрос подключения принят. Дождитесь подтверждения Twitch на экране «Эфир». Запуск ведущей выполняется отдельно.', 'Connection requested. Wait for Twitch confirmation on the Live screen. Start the host separately.']);
+      setResult(['Запрос отправлен. Дождитесь подтверждения Twitch.', 'Request sent. Wait for Twitch confirmation.']);
     } catch (e) { fail(e); }
     finally { setBusy(false); }
   });
@@ -56,7 +56,7 @@ export function TwitchForm({ initial, onSave, saving, notice }: Props) {
       <KeyField form={form} name="twitchOauthToken" label={c('OAuth-токен Twitch', 'Twitch OAuth token')} saved={!!initial.twitchOauthToken} />
     </FormShell>
     <div className="actions"><button type="button" disabled={busy || saving} onClick={() => void connect()}>{c('Применить и подключить', 'Apply and connect')}</button><button type="button" className="secondary" disabled={busy || saving} onClick={() => void disconnect()}>{c('Отключить Twitch', 'Disconnect Twitch')}</button></div>
-    {result && <p role="status" className="connection-result">{c(...result)}</p>}
+    {connected ? <p className="healthy" role="status">{c('Подключено к каналу','Connected to channel')} #{initial.twitchChannel}</p> : result && <p role="status" className="connection-result">{c(...result)}</p>}
     {error && <p role="alert" className="form-error">{c('Ошибка Twitch: ', 'Twitch error: ')}{c(...error)}</p>}
   </>;
 }

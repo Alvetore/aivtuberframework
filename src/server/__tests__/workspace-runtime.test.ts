@@ -34,6 +34,11 @@ describe('workspace lifecycle invariants',()=>{
   engine.command('mute');engine.command('unmute');finish();await pending;
   expect(db.feed().some(m=>m.isBotResponse)).toBe(true);expect(tts.enqueue).not.toHaveBeenCalled();
  });
+ it('does not let a delayed resume shortcut start a new session',()=>{
+   const {engine}=setup();engine.command('start');engine.command('pause');engine.command('stop');
+   expect(()=>engine.command('resume')).toThrow();
+   expect(engine.state.sessionId).toBeNull();
+ });
  it('double start is idempotent; profile change on pause closes old session and resume creates a new one',()=>{
   const {db,engine}=setup();engine.command('start');const first=engine.state.sessionId;engine.command('start');expect(engine.state.sessionId).toBe(first);
   expect(()=>engine.beforeProfileSelect()).toThrow('паузу');engine.command('pause');engine.beforeProfileSelect();
@@ -67,6 +72,73 @@ describe('workspace lifecycle invariants',()=>{
  it('new tests inherit no dialogue or first-profile legacy context',async()=>{
   const {db,engine,chat,finish}=setup();db.recordBotResponse('legacy sentinel');await engine.test('new input');
   expect(JSON.stringify(chat.mock.calls[0][1])).not.toContain('legacy sentinel');finish();await new Promise(resolve=>setImmediate(resolve));
+ });
+ it('can take one skipped question without duplicating chat, charging twice or losing the reply link', async()=>{
+   const {engine,db,finish,chat}=setup({ttsEnabled:false,responseCooldownSeconds:10});
+   const clock=vi.spyOn(Date,'now').mockReturnValue(200_000);
+   engine.setTopic('Lighthouse project');
+   engine.command('start');
+   const session=engine.state.sessionId!;
+   const first=engine.onMessage({twitchId:'1',username:'A',message:'How are things?'});
+   const {operationId}=await engine.onMessage({twitchId:'2',username:'B',message:'What colour?'});
+   const id=db.getOperation(operationId)!.messageId;
+   engine.selectQuestion(operationId);
+   await engine.answerSelected();
+   expect(chat).toHaveBeenCalledOnce();
+   finish(); await first;
+   await engine.answerSelected();
+   expect(chat).toHaveBeenCalledOnce();
+   clock.mockReturnValue(211_000);
+   const answer=engine.answerSelected();
+   expect(chat).toHaveBeenCalledTimes(2);
+   expect(JSON.stringify(chat.mock.calls[1][1])).toContain('Lighthouse project');
+   expect(engine.state.selectedId).toBeUndefined();
+   expect(()=>engine.selectQuestion(operationId)).toThrow();
+   finish('Amber');await answer;
+   expect(db.getOperation(operationId)).toMatchObject({trigger:'manual',outcome:'completed',priorReason:'busy'});
+   expect(db.feed(10,session).at(-1)).toMatchObject({message:'Amber',replyToId:id});
+   expect(db.sessionReport(session,engine.state.profileId)).toMatchObject({received:2,replies:2,manual:1,skipped:0});
+   expect(db.sessionDetail(session).session.totalTokens).toBe(10);
+   engine.command('stop');
+   expect(engine.state.topic).toBeUndefined();
+   expect(engine.state.lastSessionId).toBe(session);
+ });
+ it.each(['pause','stop','mute','interrupt'] as const)('clears selected questions on %s', async cmd=>{
+   const {engine,chat}=setup();
+   engine.command('start');
+   const {operationId}=await engine.onMessage({twitchId:'v',username:'B',message:'hello'});
+   engine.selectQuestion(operationId);engine.command(cmd);
+   await engine.answerSelected();
+   expect(chat).not.toHaveBeenCalled();
+   expect(engine.state.selectedId).toBeUndefined();
+ });
+ it('expires a stale selection and rejects questions outside the current live session',async()=>{
+   const {engine,chat}=setup();
+   engine.command('start');
+   const {operationId}=await engine.onMessage({twitchId:'v',username:'B',message:'hello'});
+   engine.selectQuestion(operationId);
+   vi.spyOn(Date,'now').mockReturnValue(Date.now()+91_000);
+   await engine.answerSelected();
+   expect(chat).not.toHaveBeenCalled();
+   engine.command('stop');engine.command('start');
+   expect(()=>engine.selectQuestion(operationId)).toThrow();
+ });
+ it('does not send a text rehearsal to speech or include live instructions',async()=>{
+   const {engine,chat,tts,finish}=setup();
+   engine.setTopic('Only live');
+   await engine.test('Test',false);
+   finish();await new Promise(resolve=>setImmediate(resolve));
+   expect(JSON.stringify(chat.mock.calls[0][1])).not.toContain('Only live');
+   expect(tts.enqueue).not.toHaveBeenCalled();
+ });
+ it('waits for new viewer input after an idle initiative',async()=>{
+   const {engine,chat,finish}=setup({mode:'streamer',idleTimeoutSeconds:5,ttsEnabled:false});
+   engine.command('start');
+   await engine.onMessage({username:'One',twitchId:'1',message:'Hi',timestamp:new Date(Date.now()-10000).toISOString()});
+   const first=engine.streamerTick();finish();await first;
+   vi.spyOn(Date,'now').mockReturnValue(Date.now()+10000);
+   const next=engine.streamerTick();finish();await next;
+   expect(chat).toHaveBeenCalledOnce();
  });
  it('only uses this session for idle timing and initiative prompts', async () => {
    const { db, engine, chat, finish } = setup({ mode: 'streamer', idleTimeoutSeconds: 5 });

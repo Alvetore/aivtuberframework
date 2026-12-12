@@ -32,7 +32,7 @@ describe('avatar media surfaces',()=>{
   it('renders media settings in English when the saved UI language is English',()=>{
     vi.stubGlobal('localStorage',{getItem:()=> 'en'});
     const html=renderToStaticMarkup(<I18nProvider><TtsForm initial={defaultSettings} onSave={async()=>{}} saving={false}/><AvatarForm initial={{...defaultSettings,avatarMode:'internal'}} onSave={async()=>{}} saving={false}/></I18nProvider>);
-    expect(html).toContain('Speech synthesis');expect(html).toContain('Apply and listen');expect(html).toContain('Clean OBS window');expect(html).toContain('Reset placement');
+    expect(html).toContain('Speech synthesis');expect(html).toContain('Preview without saving');expect(html).toContain('Clean OBS window');expect(html).toContain('Reset placement');
     expect(html).not.toContain('Озвучивать ответы');expect(html).not.toContain('Способ отображения');
   });
 });

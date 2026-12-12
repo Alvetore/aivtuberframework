@@ -1,7 +1,8 @@
+import { liveBlocker, modelConfigured } from '../shared/readiness.js';
 import type { EventBus } from './event-bus.js';
 import type { AppDatabase, ChatRecord } from './database.js';
 import type { ChatMessage, Settings } from '../shared/types.js';
-import type { Operation, RuntimeCommand, RuntimeState } from '../shared/product.js';
+import { selectableMessage, type Operation, type RuntimeCommand, type RuntimeState } from '../shared/product.js';
 import { OpenAICompatibleProvider } from './llm.js';
 import { buildMessages } from './prompt-builder.js';
 import type { TtsQueue } from './tts.js';
@@ -18,6 +19,7 @@ export class ConversationEngine {
   private audioGeneration = 0;
   private active?: {controller:AbortController;operation:Operation;generation:number;audioGeneration:number};
   private runtime:RuntimeState;
+  private selectedUntil = 0;
   constructor(private db:AppDatabase,private llm:OpenAICompatibleProvider,private bus:EventBus,private settings:()=>Settings,private tts?:TtsQueue,
     private environment:{twitch:()=>boolean;player:()=>boolean}={twitch:()=>true,player:()=>true}) {
     this.runtime={state:'stopped',muted:false,sessionId:null,profileId:db.activeProfileId(),cooldownUntil:0};
@@ -36,6 +38,7 @@ export class ConversationEngine {
     this.operation({...op,...metrics,stage,outcome:outcome??op.outcome,...(error?{error:this.safeError(error)}:{}),...(terminal?{finishedAt:new Date().toISOString()}: {})});
   }
   private cancel(reason:string){
+    this.runtime.selectedId = undefined;
     this.generation++;
     if(this.active){this.active.controller.abort();this.operation({...this.active.operation,stage:'finished',outcome:'cancelled',reason,finishedAt:new Date().toISOString()});this.active=undefined;}
     const pending=this.db.pendingOperations();
@@ -45,10 +48,12 @@ export class ConversationEngine {
   command(command:RuntimeCommand):RuntimeState {
     if(command==='start'||command==='resume') {
       if(this.runtime.state==='running') return this.state;
+      if(command==='resume' && this.runtime.state!=='paused') conflict('Сначала запустите ведущую.');
       const s=this.settings();
-      if(!s.llmApiKey || !s.llmModel) conflict('Укажите модель и API-ключ в подключениях.');
-      if(!this.environment.twitch()) conflict('Подключите Twitch перед запуском эфира.');
-      if(s.ttsEnabled && !this.environment.player()) conflict('Аудиоплеер не подключён. Откройте главный экран.');
+      const blocker = liveBlocker(s, this.environment.twitch(), this.environment.player());
+      if (blocker === 'llm') conflict('Проверьте модель и ключ в подключениях.');
+      if (blocker === 'twitch') conflict('Подключите Twitch перед запуском эфира.');
+      if (blocker === 'player') conflict('Аудиоплеер не подключён. Откройте главный экран.');
       this.cancel('new_run');
       if(this.runtime.sessionId===null) {this.runtime.sessionId=this.db.startSession(this.db.activeProfileId());this.db.currentSessionId=this.runtime.sessionId;}
       this.runtime.state='running';this.runtime.reason=undefined;
@@ -59,29 +64,73 @@ export class ConversationEngine {
       this.runtime.state='stopped';this.runtime.reason=undefined;this.cancel('stopped');this.endSession();
     } else if(command==='interrupt') this.cancel('interrupted');
     else if(command==='mute') {
+      this.runtime.selectedId=undefined;
       this.runtime.muted=true;this.audioGeneration++;
       const pending=this.db.pendingOperations();this.tts?.cancel();
       for(const op of pending) if(op.stage!=='generating') this.operation({...op,stage:'finished',outcome:'cancelled',reason:'muted',finishedAt:new Date().toISOString()});
     } else this.runtime.muted=false;
     this.runtime.profileId=this.db.activeProfileId();this.changed();return this.state;
   }
-  private endSession(){if(this.runtime.sessionId!==null) this.db.endSession(this.runtime.sessionId,this.db.messageCountInSession);this.runtime.sessionId=null;this.db.currentSessionId=null;this.db.messageCountInSession=0;}
+  private endSession(){
+    if (this.runtime.sessionId !== null) {
+      this.runtime.lastSessionId = this.runtime.sessionId;
+      this.db.endSession(this.runtime.sessionId, this.db.messageCountInSession);
+    }
+    this.runtime.sessionId = this.db.currentSessionId = null;
+    this.runtime.topic = undefined;
+    this.runtime.captions = false;
+    this.db.messageCountInSession = 0;
+  }
+  setTopic(topic: string) { this.runtime.topic = topic.trim(); this.changed(); }
+  setCaptions(enabled: boolean) { this.runtime.captions = enabled; this.changed(); }
+
+  private skipped(id: string) {
+    const op = this.db.getOperation(id);
+    if (!op?.messageId || this.runtime.state !== 'running' || this.runtime.sessionId === null ||
+        !selectableMessage(op,this.runtime.sessionId,this.runtime.profileId)) return;
+    const message = this.db.sessionMessage(op.messageId, this.runtime.sessionId, op.profileId);
+    if (message) return { op, message: { ...message, badges: [] } };
+  }
+  selectQuestion(id: string | null) {
+    if (id && !this.skipped(id)) conflict('Это сообщение недоступно для ответа.');
+    this.runtime.selectedId = id ?? undefined;
+    this.selectedUntil = Date.now() + 90_000;
+    this.changed();
+  }
+  async answerSelected() {
+    const id = this.runtime.selectedId;
+    if (!id) return;
+    const now = Date.now(), s = this.settings();
+    if (now >= this.selectedUntil) return this.selectQuestion(null);
+    if (this.active || this.tts?.state === 'speaking' || this.lastResponseAt + s.responseCooldownSeconds * 1000 > now ||
+        this.responseTimes.filter(t => now - t < 60_000).length >= s.maxResponsesPerMinute) return;
+    const selected = this.skipped(id);
+    this.selectQuestion(null);
+    if (selected && !liveBlocker(s, this.environment.twitch(), this.environment.player())) {
+      await this.receive(selected.message, 'twitch', { manual: selected.op });
+    }
+  }
   sourceLost(reason:string){if(this.runtime.state==='running'){this.runtime.state='paused';this.runtime.reason=reason;this.cancel(reason);this.changed();}}
-  beforeProfileSelect(){if(this.runtime.state==='running') conflict('Поставьте эфир на паузу перед сменой профиля.');this.cancel('profile_changed');this.endSession();this.lastResponseAt=0;this.responseTimes=[];this.runtime.cooldownUntil=0;}
+  beforeProfileSelect(){if(this.runtime.state==='running') conflict('Поставьте эфир на паузу перед сменой профиля.');this.cancel('profile_changed');this.endSession();this.runtime.lastSessionId=undefined;this.lastResponseAt=0;this.responseTimes=[];this.runtime.cooldownUntil=0;}
   profileSelected(){this.runtime.profileId=this.db.activeProfileId();this.changed();}
-  async test(text:string):Promise<{operationId:string}> {
+  async test(text:string, voice=true):Promise<{operationId:string}> {
     if(this.runtime.state==='running') conflict('Поставьте эфир на паузу перед тестированием.');
     if(this.active) conflict('Дождитесь проверки или прервите текущую реплику.');
     const operationId=crypto.randomUUID();
-    void this.receive({id:crypto.randomUUID(),twitchId:'test-user',username:'Тестовый зритель',message:text,timestamp:new Date().toISOString(),badges:[]},'test',true,operationId).catch(error=>this.bus.emit('LOG',{level:'error',source:'Conversation',message:redactSecrets(String(error))}));
+    void this.receive({id:crypto.randomUUID(),twitchId:'test-user',username:'Тестовый зритель',message:text,timestamp:new Date().toISOString(),badges:[]},'test',{operationId,voice}).catch(error=>this.bus.emit('LOG',{level:'error',source:'Conversation',message:redactSecrets(String(error))}));
     return {operationId};
   }
   async onMessage(input:Pick<ChatMessage,'twitchId'|'username'|'message'> & Partial<ChatMessage>) {
     const message:ChatMessage={id:input.id??crypto.randomUUID(),timestamp:input.timestamp??new Date().toISOString(),badges:input.badges??[],...input};
-    return this.receive(message,'twitch',false);
+    return this.receive(message,'twitch');
   }
-  private async receive(message:ChatMessage,source:'twitch'|'test',force:boolean,operationId=crypto.randomUUID(),initiativeContext?:ChatRecord[]):Promise<{operationId:string}> {
-    const recordInput = initiativeContext === undefined;
+  private async receive(message:ChatMessage,source:'twitch'|'test',options:{
+    operationId?: string; voice?: boolean; initiativeContext?: ChatRecord[]; manual?: Operation;
+  }={}):Promise<{operationId:string}> {
+    const {manual,initiativeContext}=options;
+    const operationId=manual?.id??options.operationId??crypto.randomUUID();
+    const force=source==='test';
+    const recordInput = initiativeContext === undefined && !manual;
     const sessionId=source==='test'?null:this.runtime.sessionId;
     const profileId=this.db.activeProfileId();
     if(recordInput){
@@ -89,14 +138,14 @@ export class ConversationEngine {
       this.db.tagMessage(message.id,{profileId,sessionId,source});
       if(source==='twitch' && sessionId!==null) this.db.raw().prepare('UPDATE sessions SET message_count=message_count+1 WHERE id=?').run(sessionId);
     }
-    let op:Operation={id:operationId,messageId:recordInput?message.id:undefined,trigger:recordInput?'message':'idle',author:message.username,prompt:message.message,profileId,sessionId,source,stage:'received',outcome:'pending',createdAt:new Date().toISOString()};
+    let op:Operation={id:operationId,messageId:initiativeContext?undefined:message.id,trigger:manual?'manual':recordInput?'message':'idle',priorReason:manual?.reason,author:message.username,prompt:message.message,profileId,sessionId,source,stage:'received',outcome:'pending',createdAt:new Date().toISOString()};
     const now=Date.now(),s=this.settings();
     this.responseTimes=this.responseTimes.filter(t=>now-t<60_000);
     let reason:string|undefined,retryAfterMs:number|undefined;
     if(!force && this.runtime.state!=='running') reason=this.runtime.state;
-    else if(!force && !this.addressed(message.message,s) && !this.question(message.message)) reason='not_addressed';
-    else if(this.active) reason='busy';
-    else if(!s.llmApiKey||!s.llmModel) reason='unconfigured';
+    else if(!force && !manual && !this.addressed(message.message,s) && !this.question(message.message)) reason='not_addressed';
+    else if(this.active || (!force && this.runtime.selectedId)) reason='busy';
+    else if(!modelConfigured(s)) reason='unconfigured';
     else if(!force && now<this.lastResponseAt+s.responseCooldownSeconds*1000){reason='cooldown';retryAfterMs=this.lastResponseAt+s.responseCooldownSeconds*1000-now;}
     else if(!force && this.responseTimes.length>=s.maxResponsesPerMinute){reason='minute_limit';retryAfterMs=this.responseTimes[0]+60_000-now;}
     if(reason){this.operation({...op,stage:'finished',outcome:'skipped',reason,retryAfterMs,finishedAt:new Date().toISOString()});return {operationId:op.id};}
@@ -106,7 +155,7 @@ export class ConversationEngine {
     try{
       const context = source === 'test' ? [] : initiativeContext ??
         this.db.scopedContext(s.contextMessageLimit,profileId,source,sessionId).filter(r=>r.timestamp!==message.timestamp || r.message!==message.message);
-      const messages=buildMessages(s,context,source==='twitch'&&recordInput?this.db.viewer(message.twitchId,profileId):undefined,message.message);
+      const messages=buildMessages(s,context,source==='twitch'&&!initiativeContext?this.db.viewer(message.twitchId,profileId):undefined,message.message,source==='twitch'?this.runtime.topic:undefined);
       this.bus.emit('LLM_REQUEST',{prompt:message.message});
       const result=await this.llm.chatWithUsage(s,messages,run.controller.signal);
       op={...op,llmMs:Date.now()-started,usage:result.usage,attempts:result.attempts};
@@ -114,9 +163,9 @@ export class ConversationEngine {
       const completedAt=Date.now();
       if(source==='twitch'){this.lastResponseAt=completedAt;this.responseTimes.push(completedAt);this.runtime.cooldownUntil=completedAt+s.responseCooldownSeconds*1000;}
       const replyId=this.db.recordBotResponse(result.text,s.characterName);
-      this.db.tagMessage(replyId,{profileId,sessionId,source,replyToId:recordInput?message.id:undefined,operationId:op.id});
+      this.db.tagMessage(replyId,{profileId,sessionId,source,replyToId:initiativeContext?undefined:message.id,operationId:op.id});
       op={...op,text:result.text,replyId};
-      const audio=s.ttsEnabled&&!this.runtime.muted&&run.audioGeneration===this.audioGeneration&&this.environment.player()&&Boolean(this.tts);
+      const audio=options.voice!==false&&s.ttsEnabled&&!this.runtime.muted&&run.audioGeneration===this.audioGeneration&&this.environment.player()&&Boolean(this.tts);
       this.operation({...op,stage:audio?'queued':'finished',outcome:audio?'pending':'completed',...(audio?{}:{finishedAt:new Date().toISOString()})});
       this.bus.emit('LLM_RESPONSE',{text:result.text,operationId:op.id});
       if(audio) this.tts?.enqueue(result.text,op.id);
@@ -132,7 +181,7 @@ export class ConversationEngine {
   private question(text:string){return text.includes('?')&&text.trim().split(/\s+/).length>=2;}
   async streamerTick(){
     const s=this.settings();
-    if(this.runtime.state!=='running'||s.mode!=='streamer'||this.active||this.tts?.state==='speaking')return;
+    if(this.runtime.selectedId||this.runtime.state!=='running'||s.mode!=='streamer'||this.active||this.tts?.state==='speaking')return;
     const now=Date.now();
     // Do not create a skipped operation every five seconds while the host is
     // cooling down or has exhausted the minute budget.
@@ -143,6 +192,7 @@ export class ConversationEngine {
     const context = this.db.feed(s.contextMessageLimit, this.runtime.sessionId);
     const recent = context.at(-1);
     if(!recent||now-Date.parse(recent.timestamp)<s.idleTimeoutSeconds*1000)return;
-    await this.receive({id:crypto.randomUUID(),twitchId:'',username:s.characterName,message:`${s.characterName}, поддержи разговор со зрителями по недавним темам чата.`,timestamp:new Date().toISOString(),badges:[]},'twitch',false,crypto.randomUUID(),context);
+    if (recent.isBotResponse && recent.operationId && this.db.getOperation(recent.operationId)?.trigger === 'idle') return;
+    await this.receive({id:crypto.randomUUID(),twitchId:'',username:s.characterName,message:`${s.characterName}, поддержи разговор со зрителями по недавним темам чата.`,timestamp:new Date().toISOString(),badges:[]},'twitch',{initiativeContext:context});
   }
 }

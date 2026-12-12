@@ -8,9 +8,9 @@ import './workspace.css';
 
 const SESSION_LIMIT = 20;
 const MESSAGE_LIMIT = 200;
-export function DiagnosticsPage({ snapshot }: {snapshot: Snapshot}) {
+export function DiagnosticsPage({ snapshot, history=false }: {snapshot: Snapshot; history?:boolean}) {
   const c = useWorkspaceCopy();
-  const [tab, setTab] = useState<'events'|'history'|'operations'>('events');
+  const [tab, setTab] = useState<'events'|'history'|'operations'>(history?'history':'events');
   const [page, setPage] = useState<PageResult<SessionSummary>>();
   const [offset, setOffset] = useState(0);
   const [selectedId, setSelectedId] = useState<number>();

@@ -1,6 +1,7 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { websocketUrl } from '../hooks/api';
+import { liveCaption, type Snapshot } from '../../shared/product';
 import type { Settings } from '../../shared/types';
 import { Live2DCanvas } from '../live2d/Live2DCanvas';
 import { VectorAvatar } from './VectorAvatar';
@@ -56,6 +57,7 @@ function InternalAvatar({ settings, mouthOpen = 0, onState, clean = false }: Pre
 export function AvatarOverlay() {
   const c=useCopy();
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [caption,setCaption] = useState('');
   const [mouthOpen, setMouthOpen] = useState(0);
   const sendRef = useRef<(message:{type:string;payload:unknown})=>void>(() => {});
   const stateRef = useRef<{state:AvatarState;error?:string}>({state:'loading'});
@@ -64,7 +66,8 @@ export function AvatarOverlay() {
   // could otherwise restore an older avatar after a mode change.
   const ws = useWebSocket({url:websocketUrl(), onMessage:message => {
     if (message.type === 'snapshot') {
-      const snapshot = message.payload as { settings: Settings; serverInstanceId: string };
+      const snapshot = message.payload as Snapshot;
+      setCaption(liveCaption(snapshot,snapshot.queue.operationId));
       setSettings(snapshot.settings);
       if (snapshot.settings.avatarMode === 'internal' && instanceRef.current !== snapshot.serverInstanceId) {
         instanceRef.current = snapshot.serverInstanceId;
@@ -73,8 +76,9 @@ export function AvatarOverlay() {
     }
     if (message.type === 'settings') setSettings(message.payload as Settings);
     if (message.type === 'lipsync') setMouthOpen(Math.max(0,Math.min(1,(message.payload as {value:number}).value || 0)));
-    if (message.type === 'tts_cancel') setMouthOpen(0);
-  }, onStatus:state => { if(state !== 'open') {setMouthOpen(0);instanceRef.current='';} }});
+    if (message.type === 'caption') setCaption((message.payload as {text:string}).text);
+    if (message.type === 'tts_cancel') {setMouthOpen(0);setCaption('');}
+  }, onStatus:state => { if(state !== 'open') {setMouthOpen(0);setCaption('');instanceRef.current='';} }});
   sendRef.current = ws.send;
   const report = (state:AvatarState,error?:string) => { stateRef.current={state,error};sendRef.current({type:'avatar_state',payload:stateRef.current}); };
   useEffect(() => {
@@ -85,6 +89,7 @@ export function AvatarOverlay() {
   return <div className={'avatar-overlay ' + (clean ? 'is-clean' : '')}>
     {clean && <div className="overlay-drag-strip" aria-hidden="true" />}
     {!clean && <div className="overlay-controls"><span>{c('Аватар · управление в главном окне','Avatar · controls in the main window')}</span><button type="button" aria-label={c('Закрыть окно аватара','Close avatar window')} onClick={closeOverlay}>{c('Закрыть','Close')}</button></div>}
+    {caption && <div className="broadcast-caption">{caption}</div>}
     {settings && <AvatarPreview settings={settings} mouthOpen={mouthOpen} onState={report} clean={clean}/>}
   </div>;
 }

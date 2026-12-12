@@ -1,5 +1,6 @@
 import type { Settings } from '../shared/types.js';
 import { redactSecrets } from './redact.js';
+import { modelConfigured } from '../shared/readiness.js';
 
 export interface LlmMessage { role: 'system' | 'user' | 'assistant'; content: string; }
 export interface LlmUsage { promptTokens: number|null; completionTokens: number|null; totalTokens: number|null; }
@@ -11,7 +12,7 @@ const RETRY_BASE_MS = 1_000;
 
 export class OpenAICompatibleProvider {
   async chatWithUsage(settings: Settings, messages: LlmMessage[], signal?: AbortSignal): Promise<LlmResult> {
-    if (!settings.llmApiKey || !settings.llmModel) throw new Error('LLM не настроена: укажите API key и модель.');
+    if (!modelConfigured(settings)) throw new Error('LLM не настроена. Проверьте модель и ключ.');
     const url = `${settings.llmEndpoint.replace(/\/$/, '')}/chat/completions`;
     const body = JSON.stringify({
       model: settings.llmModel,
@@ -29,7 +30,8 @@ export class OpenAICompatibleProvider {
       try {
         const response = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${settings.llmApiKey}` },
+          headers: { 'Content-Type': 'application/json', ...(settings.llmApiKey ? { Authorization: `Bearer ${settings.llmApiKey}` } : {}) },
+          redirect: 'error',
           body,
           signal: controller.signal,
         });

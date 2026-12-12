@@ -20,6 +20,18 @@ describe('OpenAICompatibleProvider', () => {
     await expect(provider.chatWithUsage(settings, [{ role: 'user', content: 'hi' }])).rejects.toThrow('LLM не настроена');
   });
 
+  it.each(['http://127.0.0.1:1234/v1','http://localhost:11434/v1','http://[::1]:8000/v1'])('omits authorization for a local model at %s',async llmEndpoint=>{
+    const mock=vi.fn(async(_url:string,_init:RequestInit)=>({ok:true,json:async()=>({choices:[{message:{content:'ok'}}]})}));
+    vi.stubGlobal('fetch',mock);
+    await provider.chatWithUsage({...defaultSettings,llmEndpoint},[]);
+    expect(mock.mock.calls[0][1].headers).not.toHaveProperty('Authorization');
+    expect(mock.mock.calls[0][1].redirect).toBe('error');
+  });
+  it.each(['https://api.openai.com/v1','http://localhost.example.com/v1','http://192.168.1.20/v1'])('requires the key for %s',async llmEndpoint=>{
+    const mock=vi.fn();vi.stubGlobal('fetch',mock);
+    await expect(provider.chatWithUsage({...defaultSettings,llmEndpoint},[])).rejects.toThrow();
+    expect(mock).not.toHaveBeenCalled();
+  });
   it('does NOT retry on 401 Unauthorized client errors', async () => {
     let callCount = 0;
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => {

@@ -201,6 +201,7 @@ async function run(window) {
     if (!overlay.isDestroyed() || await inWindow(window, () => Boolean(document.querySelector('.live-avatar-preview .avatar-preview')))) {
       throw new Error('Disabling the avatar retained the OBS window or internal preview.');
     }
+    await checkLiveDesk(window);
     await checkWorkspace(window);
     if (process.argv.includes('--dev')) await checkDevReload(window, keys);
     await checkResponsive(window);
@@ -217,7 +218,9 @@ async function run(window) {
       if (!keys.every(key => settings[key] === '')) throw new Error('Cleared keys remain configured.');
       const statusResponse = await fetch('/api/status');
       const status = await statusResponse.json();
-      if (status.llm !== 'unconfigured') throw new Error('LLM remains configured after key deletion.');
+      if (status.llm !== 'ready' || !settings.llmEndpoint.startsWith('http://127.0.0.1:')) throw new Error('Keyless local model was unexpectedly disabled.');
+      const cloud = await fetch('/api/settings', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({llmEndpoint:'https://api.openai.com/v1'})});
+      if(!cloud.ok || (await (await fetch('/api/status')).json()).llm!=='unconfigured')throw new Error('Remote LLM remains configured after key deletion.');
     }, keys);
   }
   completed = true;
@@ -227,9 +230,49 @@ async function run(window) {
   app.quit();
 }
 
+async function checkLiveDesk(window) {
+  await inWindow(window,async()=>{
+    const wait = () => new Promise(resolve=>setTimeout(resolve,65));
+    const click=async selector=>{
+      const button=document.querySelector(selector);
+      if(!button || button.disabled || !button.getClientRects().length)throw new Error('Unavailable desk action '+selector);
+      button.click();await wait();
+    };
+    const getState=async()=>{const {feed,operations,runtime}=await (await fetch('/api/snapshot')).json();return JSON.stringify({feed,operations,runtime});};
+    const before=await getState();
+    const realFetch=window.fetch;
+    const calls=[];
+    window.fetch=async(...args)=>{calls.push(args[0]);throw new Error('Unexpected demo request');};
+    try {
+      await click('[data-action="demo"]');
+      await click('.choose');
+      if(!document.querySelector('.next-choice'))throw new Error('No question selected.');
+      await click('.now-panel > .text-button');
+      if(!document.querySelector('.broadcast-caption')?.textContent.includes('янтарное'))throw new Error('Selected demo reply was not captioned.');
+      await click('[data-action="primary"]');
+      if(document.querySelector('.broadcast-caption'))throw new Error('Pause kept a caption.');
+      await click('[data-action="primary"]');
+      await click('.runtime-actions .stop');
+      await click('.live-workspace .danger');
+      if(!document.querySelector('.live-metrics'))throw new Error('Missing demo summary.');
+      await click('[data-action="demo"]');
+    } finally {window.fetch=realFetch;}
+    if(calls.length || before!==await getState())throw new Error('Demo contacted API or altered live data.');
+    await click('.desk-tabs .segmented-control button:nth-child(2)');
+    if(!document.querySelector('.hotkeys button')||document.querySelector('.hotkeys button').disabled)throw new Error('Shortcut bridge unavailable.');
+    await click('.connection-cards button:first-child');
+    if(!document.getElementById('form-twitch')?.getClientRects().length || document.getElementById('form-twitch').getBoundingClientRect().top>innerHeight)
+      throw new Error('Twitch link missed its form.');
+    await click('nav button');
+    await click('.desk-tabs .segmented-control button:first-child');
+  });
+  console.log(JSON.stringify({smoke:'desk',demoIsolated:true,manualQuestion:true,obscaptions:true,twitchNavigation:true}));
+}
+
 async function checkWorkspace(window){
   const http=require('node:http');
   fixtureServer=http.createServer((request,response)=>{
+    if(request.url.startsWith('/no-key/') && request.headers.authorization){response.writeHead(401);response.end('Unexpected credential');return;}
     if(request.url.endsWith('/models')){response.setHeader('Content-Type','application/json');response.end(JSON.stringify({data:[{id:'smoke-model'}]}));return;}
     let raw='';request.on('data',chunk=>{raw+=chunk;});request.on('end',()=>{
       const input=JSON.parse(raw||'{}');const text=input.messages?.at(-1)?.content??'';
@@ -246,6 +289,10 @@ async function checkWorkspace(window){
     const denied=await fetch('/api/runtime/start',{method:'POST'});if(denied.status!==409)throw new Error('Live start without Twitch was accepted.');
     const unsafe = await fetch('/api/settings', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({llmEndpoint:endpoint,llmApiKey:'***'})});
     if(unsafe.status!==400 || (await read('/api/settings')).llmEndpoint===endpoint) throw new Error('Provider switch retained an unrelated API key.');
+    await read('/api/settings','PUT',{llmEndpoint:endpoint.replace('/v1','/no-key/v1'),llmApiKey:'',llmModel:'smoke-model',ttsEnabled:true});
+    await read('/api/llm/models','POST',{});
+    const local=await poll((await read('/api/test-message','POST',{text:'no-key-local',voice:false})).operationId);
+    if(local.op.outcome!=='completed'||local.op.playbackMs!==undefined||local.s.settings.llmApiKey)throw new Error('Keyless local rehearsal failed.');
     await read('/api/settings','PUT',{llmEndpoint:endpoint,llmApiKey:'vtuber-smoke-fake-local',llmModel:'smoke-model',ttsEnabled:false});
     await read('/api/llm/models','POST',{endpoint:endpoint+'/draft',apiKey:'different-fake-draft'});
     s=await read('/api/snapshot');if(s.checks.llm.state!=='configured')throw new Error('Draft check changed saved connection readiness.');

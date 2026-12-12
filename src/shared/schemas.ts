@@ -52,6 +52,30 @@ export const TestMessageSchema = z.object({
   text: z.string().min(1).max(500),
 });
 
+export const ChatTestSchema = TestMessageSchema.extend({ voice: z.boolean().optional() });
+
+export const TtsFormSchema = z.object({
+  ttsEnabled: z.boolean(),
+  ttsVoice: z.string(),
+  ttsLanguage: z.string().max(35),
+  ttsVolume: z.number().min(0).max(1),
+  audioOutputDeviceId: z.string().max(512),
+  ttsEngine: z.enum(['webspeech', 'silero', 'openai', 'elevenlabs']),
+  sileroEndpoint: z.string(),
+  sileroSpeaker: z.string(),
+  sileroSampleRate: z.number().int().min(8000).max(96000),
+  openaiTtsEndpoint: z.string().optional(),
+  openaiTtsApiKey: z.string().optional(),
+  openaiTtsModel: z.string().optional(),
+  openaiTtsVoice: z.string().optional(),
+  elevenlabsApiKey: z.string().optional(),
+  elevenlabsVoiceId: z.string().optional(),
+  elevenlabsModel: z.string().optional(),
+});
+export type TtsFormData = z.infer<typeof TtsFormSchema>;
+
+export const VoicePreviewSchema = TestMessageSchema.extend({ draft: TtsFormSchema.strict().optional() });
+
 export const TwitchConnectSchema = z.object({
   channel: z.string().optional(),
 }).optional();

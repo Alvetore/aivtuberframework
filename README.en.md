@@ -34,7 +34,7 @@ A Windows desktop app that reads your Twitch chat, holds a conversation through 
 
 ## Download for Windows
 
-**[Download Windows x64 — v0.1.3 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.1.3/AI-VTuber-Framework-Lite-0.1.3-win-x64.zip)** · [All releases](https://github.com/Alvetore/aivtuberframework/releases)
+**[Download Windows x64 — v0.2.0 (ZIP)](https://github.com/Alvetore/aivtuberframework/releases/download/v0.2.0/AI-VTuber-Framework-Lite-0.2.0-win-x64.zip)** · [All releases](https://github.com/Alvetore/aivtuberframework/releases)
 
 1. Download the ZIP from the release **Assets**.
 2. Extract the archive completely into a folder of your choice.
@@ -174,6 +174,15 @@ In **Connections**, fill in the model and Twitch fields, then apply the settings
 LLM and OpenAI Audio keys are tied to the protocol, host and port of each service. On the first launch after upgrading, the app binds existing keys to the configured addresses. Replace or delete the corresponding key when switching servers. OpenAI Audio can reuse the LLM key only on the same server.
 
 ## The studio workflow
+
+### Try the 0.2.0 desk
+
+- **Live → Try demo** uses a simulated chat and scripted replies, with no external requests, playback or changes to your history. Select **Answer next** and then **Finish line**.
+- **Preparation** links directly to the model, Twitch, voice and avatar settings. Test text first, then optionally add speech. Preview voice changes without saving. Cloud tests may incur charges.
+- **Local models** have LM Studio and Ollama presets. Leave the key blank for a local server that accepts unauthenticated requests. Select an installed model.
+- **Desk** lets you set the stream topic, select one skipped message for the next available response and enable captions for live speech in the avatar window. Streamer mode waits for a new viewer message after an unsolicited reply.
+- **Global shortcuts** are opt-in under Preparation. Ctrl+Alt+F8 pauses or resumes the host, Ctrl+Alt+F9 interrupts and Ctrl+Alt+F10 toggles sound. The app releases these shortcuts on exit.
+- **Summary** reports the current or most recently ended session. Refreshes every five seconds while live. See Diagnostics for older sessions.
 
 Navigation: **Live / Character / Voice / Avatar / Connections / Diagnostics**. The Live screen shows the chat, replies linked to messages, the avatar, the current operation and the speech queue. The setup wizard never sends requests automatically. The local test works without Twitch, is marked separately, and does not receive live dialogue context. Model and cloud voice checks can be billed only after you explicitly press the corresponding button.
 

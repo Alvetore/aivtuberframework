@@ -10,28 +10,29 @@ export function useWorkspace(){
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null);
   const [connection,setConnection]=useState<'connecting'|'open'|'closed'>('connecting');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [playerReady,setPlayerReady]=useState(false);
   const [mouthOpen,setMouthOpen]=useState(0);
   const current=useRef<Snapshot|null>(null),client=useRef<TtsClient|null>(null),owner=useRef(false);
   const retiredInstances=useRef(new Set<string>());
   const sendRef=useRef<(msg:{type:string;payload:unknown})=>void>(()=>{});
   const accept=useCallback((next:Snapshot)=>{
     if(retiredInstances.current.has(next.serverInstanceId))return;
-    if(current.current&&current.current.serverInstanceId!==next.serverInstanceId){retiredInstances.current.add(current.current.serverInstanceId);client.current?.cancel();setMouthOpen(0);owner.current=false;sendRef.current({type:'player_ready',payload:{}});}
+    if(current.current&&current.current.serverInstanceId!==next.serverInstanceId){retiredInstances.current.add(current.current.serverInstanceId);client.current?.cancel();setMouthOpen(0);owner.current=false;setPlayerReady(false);sendRef.current({type:'player_ready',payload:{}});}
     const merged=mergeSnapshot(current.current,next);current.current=merged;setSnapshot(merged);
   },[]);
   const refresh=useCallback(async()=>{const instance=current.current?.serverInstanceId;const next=await api<Snapshot>('/api/snapshot');if(current.current?.serverInstanceId!==instance&&next.serverInstanceId!==current.current?.serverInstanceId)return;accept(next);},[accept]);
   useEffect(()=>{let active=true;const load=async()=>{try{await refresh();}catch(e){if(active)setError((e as Error).message);}};void load();},[refresh]);
   const ws=useWebSocket({url:websocketUrl(),onStatus:state=>{
     setConnection(state);
-    if(state!=='open'){client.current?.cancel();owner.current=false;setMouthOpen(0);}
+    if(state!=='open'){client.current?.cancel();owner.current=false;setPlayerReady(false);setMouthOpen(0);}
     else {sendRef.current({type:'player_ready',payload:{}});setError('');}
   },onMessage:message=>{
     const event=message as ProductEvent;
     if(event.type==='snapshot') {accept({...event.payload as Snapshot,seq:event.seq});return;}
-    if(current.current && event.serverInstanceId!==current.current.serverInstanceId){client.current?.cancel();owner.current=false;return;}
+    if(current.current && event.serverInstanceId!==current.current.serverInstanceId){client.current?.cancel();owner.current=false;setPlayerReady(false);return;}
     if(current.current && event.seq<=current.current.seq)return;
     if(current.current)current.current={...current.current,seq:event.seq};
-    if(event.type==='player_granted'){owner.current=true;return;}
+    if(event.type==='player_granted'){owner.current=true;setPlayerReady(true);return;}
     if(event.type==='tts_speak'&&owner.current) client.current?.speak(event.payload as Parameters<TtsClient['speak']>[0]);
     if(event.type==='tts_cancel')client.current?.cancel();
     if(event.type==='workspace'&&current.current){current.current={...current.current,...event.payload as WorkspacePayload};setSnapshot(current.current);}
@@ -50,8 +51,12 @@ export function useWorkspace(){
     setBusy(true);setError('');try{return await action();}catch(e){setError((e as Error).message);throw e;}finally{setBusy(false);}
   },[]);
   const command=useCallback(async(command:RuntimeCommand)=>{await run(()=>api(`/api/runtime/${command}`,{method:'POST'}));await refresh();},[run,refresh]);
-  const test=useCallback((text:string)=>run(()=>api<{operationId:string}>('/api/test-message',{method:'POST',body:JSON.stringify({text})})),[run]);
+  const test=useCallback((text:string,voice=false)=>run(()=>api<{operationId:string}>('/api/test-message',{method:'POST',body:JSON.stringify({text,voice})})),[run]);
   const save=useCallback(async(data:Partial<Settings>)=>{await run(async()=>{await api('/api/settings',{method:'PUT',body:JSON.stringify(data)});await refresh();});},[run,refresh]);
   const avatarState=useCallback((state:'loaded'|'loading'|'error',error?:string)=>sendRef.current({type:'avatar_state',payload:{state,error}}),[]);
-  return {snapshot,connection,busy,error,command,test,save,refresh,avatarState,mouthOpen};
+  const live=useCallback(async (action:'topic'|'selection'|'captions', body:object)=>{
+    await run(()=>api('/api/live/'+action,{method:'PUT',body:JSON.stringify(body)}));
+    await refresh();
+  },[run,refresh]);
+  return {snapshot,connection,busy,error,playerReady,live,command,test,save,refresh,avatarState,mouthOpen};
 }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventBus } from '../event-bus.js';
-import { TtsQueue } from '../tts.js';
+import { TtsFormSchema } from '../../shared/schemas';
+import { TtsQueue, previewSettings } from '../tts.js';
 import { defaultSettings, type Settings } from '../../shared/types.js';
 
 function deferred<T>() {
@@ -28,6 +29,23 @@ const flush = async () => { await vi.advanceTimersByTimeAsync(0); };
 describe('TTS cancellation and disabled queue', () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+  it('uses the voice draft once and restores the saved voice without saving', async()=>{
+    const t=setup({ttsVoice:'saved'});
+    const preview=t.queue.preview('preview',TtsFormSchema.parse({...defaultSettings,ttsVoice:'draft'}));
+    expect(t.spoken()[0].voice).toBe('draft');
+    t.queue.notifyDone('preview',t.spoken()[0].id);await preview;
+    t.queue.enqueue('real');
+    expect(t.spoken()[1].voice).toBe('saved');
+    t.queue.cancel();
+  });
+  it('rejects masked voice credentials on a different origin and isolates a replacement',()=>{
+    const saved={...defaultSettings,openaiTtsApiKey:'original'};
+    const draft=TtsFormSchema.parse({...saved,ttsEngine:'openai',openaiTtsApiKey:'***',openaiTtsEndpoint:'https://other.invalid/speech'});
+    expect(()=>previewSettings(saved,draft)).toThrow();
+    expect(previewSettings(saved,{...draft,openaiTtsApiKey:'replacement'}).openaiTtsApiKey).toBe('replacement');
+    expect(saved.openaiTtsApiKey).toBe('original');
+    expect(TtsFormSchema.strict().safeParse({...draft,llmEndpoint:'https://other.invalid'}).success).toBe(false);
+  });
   it('clears active playback and backlog on disable; enabling does not resurrect them', async () => {
     vi.useFakeTimers();
     const t = setup();

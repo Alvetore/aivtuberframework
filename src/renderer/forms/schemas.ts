@@ -33,25 +33,7 @@ export const TwitchFormSchema = z.object({
 });
 export type TwitchFormData = z.infer<typeof TwitchFormSchema>;
 
-export const TtsFormSchema = z.object({
-  ttsEnabled: z.boolean(),
-  ttsVoice: z.string(),
-  ttsLanguage: z.string().max(35),
-  ttsVolume: z.number().min(0).max(1),
-  audioOutputDeviceId: z.string(),
-  ttsEngine: z.enum(['webspeech', 'silero', 'openai', 'elevenlabs']),
-  sileroEndpoint: z.string(),
-  sileroSpeaker: z.string(),
-  sileroSampleRate: z.number().int().min(8000).max(96000),
-  openaiTtsEndpoint: z.string().optional(),
-  openaiTtsApiKey: z.string().optional(),
-  openaiTtsModel: z.string().optional(),
-  openaiTtsVoice: z.string().optional(),
-  elevenlabsApiKey: z.string().optional(),
-  elevenlabsVoiceId: z.string().optional(),
-  elevenlabsModel: z.string().optional(),
-});
-export type TtsFormData = z.infer<typeof TtsFormSchema>;
+export { TtsFormSchema, type TtsFormData } from '../../shared/schemas';
 
 export const AvatarFormSchema = z.object({
   avatarMode: z.enum(['disabled', 'internal', 'vtube-studio']),

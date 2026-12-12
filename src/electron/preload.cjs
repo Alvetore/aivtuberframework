@@ -16,6 +16,14 @@ const api = {
   },
 };
 
+contextBridge.exposeInMainWorld('studioShortcuts', {
+  enable: enabled => ipcRenderer.invoke('studio:shortcuts', enabled),
+  listen: callback => {
+    const listener = (_event, action) => callback(action);
+    ipcRenderer.on('studio:shortcut', listener);
+    return () => ipcRenderer.removeListener('studio:shortcut', listener);
+  },
+});
 contextBridge.exposeInMainWorld('appInfo', api.app);
 contextBridge.exposeInMainWorld('twitchAuth', api.twitch);
 contextBridge.exposeInMainWorld('avatarControl', api.avatar);
